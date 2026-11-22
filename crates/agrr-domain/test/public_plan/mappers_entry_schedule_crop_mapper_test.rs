@@ -9,7 +9,9 @@ use crate::public_plan::mappers::entry_schedule_crop_mapper::{
     crop_detail, prediction_meta, CropStageRow, DateWindow, EntryScheduleCropLike,
     EntryScheduleFarmLike, EntryScheduleWindowResult,
 };
-use crate::shared::ports::{ClockPort, TranslatorPort, TranslateOptions};
+use crate::shared::ports::{
+    apply_translation_options, ClockPort, TranslatorPort, TranslateOptions,
+};
 
 struct TestCrop {
     id: i64,
@@ -41,6 +43,29 @@ struct KeyTranslator;
 impl TranslatorPort for KeyTranslator {
     fn translate(&self, key: &str, _options: &TranslateOptions) -> String {
         key.to_string()
+    }
+
+    fn localize(
+        &self,
+        _date: time::Date,
+        _format: Option<&str>,
+        _options: &TranslateOptions,
+    ) -> String {
+        String::new()
+    }
+}
+
+struct EntryScheduleTemplateTranslator;
+
+impl TranslatorPort for EntryScheduleTemplateTranslator {
+    fn translate(&self, key: &str, options: &TranslateOptions) -> String {
+        let template = match key {
+            "api.entry_schedule.reason.agrr" => {
+                "栽培期間の最適化結果: %{start}〜%{completion}（生育約%{days}日、GDD %{gdd}）。"
+            }
+            other => other,
+        };
+        apply_translation_options(template, options)
     }
 
     fn localize(
@@ -132,6 +157,182 @@ fn prediction_meta_uses_generated_at_and_prediction_end_date_aliases() {
 }
 
 #[test]
+fn prediction_meta_normalizes_unix_generated_at_seconds() {
+    let farm = TestFarm {
+        weather_location_id: Some(1),
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!(1_700_000_000))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    assert_eq!(
+        meta.get("generated_at").and_then(|v| v.as_str()),
+        Some("2023-11-14T22:13:20Z")
+    );
+}
+
+#[test]
+fn prediction_meta_normalizes_unix_generated_at_numeric_string() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!("1788855795"))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    let generated_at = meta
+        .get("generated_at")
+        .and_then(|v| v.as_str())
+        .expect("generated_at");
+    assert!(
+        generated_at.starts_with("2026-"),
+        "expected ISO datetime, got {generated_at}"
+    );
+    assert!(!generated_at.chars().all(|c| c.is_ascii_digit()));
+}
+
+#[test]
+fn prediction_meta_normalizes_unix_generated_at_milliseconds_string() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!("1788855795000"))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    let generated_at = meta
+        .get("generated_at")
+        .and_then(|v| v.as_str())
+        .expect("generated_at");
+    assert!(
+        generated_at.starts_with("2026-"),
+        "expected ISO datetime, got {generated_at}"
+    );
+    assert_ne!(generated_at, "1788855795000");
+}
+
+#[test]
+fn prediction_meta_normalizes_unix_generated_at_milliseconds_number() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!(1_788_855_795_000_i64))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    let generated_at = meta
+        .get("generated_at")
+        .and_then(|v| v.as_str())
+        .expect("generated_at");
+    assert!(generated_at.starts_with("2026-"));
+}
+
+#[test]
+fn prediction_meta_normalizes_predicted_at_milliseconds_when_generated_at_missing() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("predicted_at".into(), json!("1788855795000"))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    let generated_at = meta
+        .get("generated_at")
+        .and_then(|v| v.as_str())
+        .expect("generated_at from predicted_at alias");
+    assert!(generated_at.starts_with("2026-"));
+    assert_ne!(generated_at, "1788855795000");
+}
+
+#[test]
+fn prediction_meta_prefers_generated_at_over_predicted_at() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([
+        ("generated_at".into(), json!(1_700_000_000_i64)),
+        ("predicted_at".into(), json!("1788855795000")),
+    ]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    assert_eq!(
+        meta.get("generated_at").and_then(|v| v.as_str()),
+        Some("2023-11-14T22:13:20Z")
+    );
+}
+
+#[test]
+fn prediction_meta_treats_max_unix_seconds_as_seconds_not_millis() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!(9_999_999_999_i64))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    let generated_at = meta
+        .get("generated_at")
+        .and_then(|v| v.as_str())
+        .expect("generated_at");
+    assert!(
+        generated_at.ends_with('Z') && generated_at.contains('T'),
+        "expected RFC3339, got {generated_at}"
+    );
+    assert_ne!(generated_at, "9999999999");
+}
+
+#[test]
+fn prediction_meta_normalizes_whitespace_padded_unix_digit_strings() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!("  1788855795000  "))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    let generated_at = meta
+        .get("generated_at")
+        .and_then(|v| v.as_str())
+        .expect("generated_at");
+    assert!(generated_at.starts_with("2026-"));
+    assert_ne!(generated_at, "  1788855795000  ");
+}
+
+#[test]
+fn prediction_meta_leaves_short_digit_strings_unnormalized() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([("generated_at".into(), json!("123456789"))]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    assert_eq!(
+        meta.get("generated_at").and_then(|v| v.as_str()),
+        Some("123456789")
+    );
+}
+
+#[test]
+fn prediction_meta_prefers_prediction_end_date_over_target_end_date() {
+    let farm = TestFarm {
+        weather_location_id: None,
+    };
+    let payload = BTreeMap::from([
+        ("prediction_end_date".into(), json!("2026-06-30")),
+        ("target_end_date".into(), json!("2026-12-31")),
+    ]);
+
+    let meta = prediction_meta(&farm, &payload, 2026);
+
+    assert_eq!(
+        meta.get("prediction_end_date").and_then(|v| v.as_str()),
+        Some("2026-06-30")
+    );
+}
+
+#[test]
 fn prediction_meta_omits_weather_location_id_when_farm_has_none() {
     let farm = TestFarm {
         weather_location_id: None,
@@ -144,20 +345,40 @@ fn prediction_meta_omits_weather_location_id_when_farm_has_none() {
 }
 
 #[test]
-fn crop_detail_reason_summary_uses_agrr_key_for_optimize_period_source() {
+fn crop_detail_reason_summary_interpolates_agrr_template_for_optimize_period() {
     let crop = TestCrop { id: 7, name: "Tomato" };
-    let translator = KeyTranslator;
+    let translator = EntryScheduleTemplateTranslator;
     let clock = FixedClock {
         today: date!(2026-06-15),
     };
-    let result = window_result(true, "agrr_optimize_period", None);
+    let result = window_result(
+        true,
+        "agrr_optimize_period",
+        Some((
+            "optimal_start_date",
+            json!("2026-03-04"),
+        )),
+    );
+    let mut result = result;
+    result
+        .reason_parts
+        .insert("completion_date".into(), json!("2026-07-06"));
+    result
+        .reason_parts
+        .insert("growth_days".into(), json!(125));
+    result.reason_parts.insert("gdd".into(), json!(987.5));
 
     let detail = crop_detail(&crop, &result, &translator, &[], &clock);
 
-    assert_eq!(
-        detail.get("reason_summary").and_then(|v| v.as_str()),
-        Some("api.entry_schedule.reason.agrr")
-    );
+    let summary = detail
+        .get("reason_summary")
+        .and_then(|v| v.as_str())
+        .expect("reason_summary");
+    assert!(!summary.contains("%{"), "unexpanded placeholders: {summary}");
+    assert!(summary.contains("2026-03-04"));
+    assert!(summary.contains("2026-07-06"));
+    assert!(summary.contains("125"));
+    assert!(summary.contains("987.5"));
 }
 
 #[test]

@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
-use time::Date;
+use time::format_description::well_known::Rfc3339;
+use time::{Date, OffsetDateTime};
 
 use crate::shared::ports::{ClockPort, TranslatorPort, TranslateOptions};
 
@@ -43,6 +44,40 @@ pub trait EntryScheduleFarmLike {
     fn weather_location_id(&self) -> Option<i64>;
 }
 
+fn unix_millis_or_seconds_to_secs(ts: i64) -> i64 {
+    if ts > 9_999_999_999 {
+        ts / 1_000
+    } else {
+        ts
+    }
+}
+
+fn normalize_prediction_generated_at(value: &Value) -> Value {
+    let unix_secs = match value {
+        Value::Number(n) => n.as_i64().map(unix_millis_or_seconds_to_secs),
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.len() >= 10 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                trimmed
+                    .parse::<i64>()
+                    .ok()
+                    .map(unix_millis_or_seconds_to_secs)
+            } else {
+                return Value::String(trimmed.to_string());
+            }
+        }
+        _ => return value.clone(),
+    };
+    if let Some(ts) = unix_secs {
+        if let Ok(dt) = OffsetDateTime::from_unix_timestamp(ts) {
+            if let Ok(formatted) = dt.format(&Rfc3339) {
+                return Value::String(formatted);
+            }
+        }
+    }
+    value.clone()
+}
+
 /// Ruby: `EntryScheduleCropMapper.prediction_meta`
 pub fn prediction_meta(
     farm: &dyn EntryScheduleFarmLike,
@@ -54,7 +89,7 @@ pub fn prediction_meta(
         .get("generated_at")
         .or_else(|| payload_hash.get("predicted_at"))
     {
-        out.insert("generated_at".into(), v.clone());
+        out.insert("generated_at".into(), normalize_prediction_generated_at(v));
     }
     if let Some(v) = payload_hash.get("prediction_start_date") {
         out.insert("prediction_start_date".into(), v.clone());
@@ -195,7 +230,10 @@ fn reason_summary_text(result: &EntryScheduleWindowResult, translator: &dyn Tran
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if src == "agrr_optimize_period" {
-        return translator.t("api.entry_schedule.reason.agrr", &empty_options());
+        return translator.t(
+            "api.entry_schedule.reason.agrr",
+            &agrr_reason_options(&result.reason_parts),
+        );
     }
     if src == "agrr_failed" {
         return translator.t(
@@ -208,6 +246,44 @@ fn reason_summary_text(result: &EntryScheduleWindowResult, translator: &dyn Tran
 
 fn empty_options() -> TranslateOptions {
     BTreeMap::new()
+}
+
+fn agrr_reason_options(reason_parts: &BTreeMap<String, Value>) -> TranslateOptions {
+    let mut options = TranslateOptions::new();
+    if let Some(start) = reason_parts
+        .get("optimal_start_date")
+        .and_then(value_to_display_string)
+    {
+        options.insert("start".into(), start);
+    }
+    if let Some(completion) = reason_parts
+        .get("completion_date")
+        .and_then(value_to_display_string)
+    {
+        options.insert("completion".into(), completion);
+    }
+    if let Some(days) = reason_parts
+        .get("growth_days")
+        .and_then(value_to_display_string)
+    {
+        options.insert("days".into(), days);
+    }
+    if let Some(gdd) = reason_parts
+        .get("gdd")
+        .and_then(value_to_display_string)
+    {
+        options.insert("gdd".into(), gdd);
+    }
+    options
+}
+
+fn value_to_display_string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
