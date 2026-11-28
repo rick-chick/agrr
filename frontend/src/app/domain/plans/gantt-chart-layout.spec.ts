@@ -32,6 +32,7 @@ import {
   resolveGanttBarLabelPresentation,
   resolveGanttYearLabelPlacement,
   resolveGanttDragFieldContext,
+  resolveGanttDragDrop,
   GANTT_MARGIN_LEFT_DESKTOP,
   GANTT_MARGIN_LEFT_MOBILE,
   resolveGanttDragCommit,
@@ -50,7 +51,16 @@ import {
   shouldReinitializeGanttVisibleRange,
   parseGanttPlanBounds,
   buildGanttAddCropDisplayRange,
-  isPointInsideClientRect
+  isPointInsideClientRect,
+  clampGanttChartWidth,
+  formatIsoDateOnly,
+  isGanttVisibleRangeWithinPlan,
+  GANTT_MIN_CHART_WIDTH,
+  GanttTimeUnit,
+  getNextGanttTimeSegment,
+  getGanttTimeLabel,
+  shouldShowGanttYearOnAxis,
+  computeGanttFieldRowHighlightY
 } from './gantt-chart-layout';
 
 describe('gantt-chart-layout', () => {
@@ -165,6 +175,35 @@ describe('gantt-chart-layout', () => {
     expect(
       formatGanttVisibleRangeLabel(new Date('2026-01-15'), new Date('2026-12-20'))
     ).toBe('2026/01～2026/12');
+  });
+
+  it('computeGanttVisibleRangeEnd never returns a range end before the start', () => {
+    const start = new Date('2026-01-31T00:00:00Z');
+    const end = computeGanttVisibleRangeEnd(start, 0);
+    expect(end.getTime()).toBeGreaterThanOrEqual(start.getTime());
+  });
+
+  it('resolveGanttDragDrop keeps the original field when no row groups exist', () => {
+    const displayStart = new Date('2026-01-01');
+    const displayEnd = new Date('2026-12-31');
+    const resolved = resolveGanttDragDrop({
+      barX: 120,
+      barY: 200,
+      originalBarY: 180,
+      marginLeft: 80,
+      chartWidth: 900,
+      rowHeight: 68,
+      displayStart,
+      displayEnd,
+      originalFieldIndex: 0,
+      originalFieldName: 'North',
+      fieldGroups: []
+    });
+
+    expect(resolved.newFieldIndex).toBe(0);
+    expect(resolved.newFieldName).toBe('North');
+    expect(resolved.daysFromStart).toBeGreaterThanOrEqual(0);
+    expect(resolved.newStartDate.getTime()).toBeGreaterThanOrEqual(displayStart.getTime());
   });
 
   it('computes visible range end from start', () => {
@@ -665,6 +704,46 @@ describe('gantt-chart-layout', () => {
     expect(inner.x).toBe(440);
   });
 
+  it('clampGanttChartWidth never goes below the minimum chart width', () => {
+    expect(clampGanttChartWidth(720)).toBe(720);
+    expect(clampGanttChartWidth(200)).toBe(GANTT_MIN_CHART_WIDTH);
+    expect(clampGanttChartWidth(GANTT_MIN_CHART_WIDTH)).toBe(GANTT_MIN_CHART_WIDTH);
+  });
+
+  it('formatIsoDateOnly returns YYYY-MM-DD for valid dates and undefined for invalid', () => {
+    expect(formatIsoDateOnly(new Date('2026-03-15T12:00:00Z'))).toBe('2026-03-15');
+    expect(formatIsoDateOnly(new Date('invalid'))).toBeUndefined();
+  });
+
+  it('isGanttVisibleRangeWithinPlan requires the visible window to sit inside plan bounds', () => {
+    const planStart = new Date('2026-01-01').getTime();
+    const planEnd = new Date('2026-12-31').getTime();
+    expect(
+      isGanttVisibleRangeWithinPlan(
+        new Date('2026-02-01'),
+        new Date('2026-06-01'),
+        planStart,
+        planEnd
+      )
+    ).toBe(true);
+    expect(
+      isGanttVisibleRangeWithinPlan(
+        new Date('2025-12-01'),
+        new Date('2026-06-01'),
+        planStart,
+        planEnd
+      )
+    ).toBe(false);
+    expect(
+      isGanttVisibleRangeWithinPlan(
+        new Date('2026-02-01'),
+        new Date('2027-01-15'),
+        planStart,
+        planEnd
+      )
+    ).toBe(false);
+  });
+
   it('resolveGanttBarLabelPresentation clips labels to the bar width for narrow and wide bars', () => {
     const narrow = resolveGanttBarLabelPresentation(120, 48);
     expect(narrow.textAnchor).toBe('start');
@@ -676,5 +755,89 @@ describe('gantt-chart-layout', () => {
     expect(wide.textAnchor).toBe('middle');
     expect(wide.x).toBe(200 + (120 - 32) / 2);
     expect(wide.clipWidth).toBe(120);
+  });
+
+  it('resolveGanttBarLabelPresentation keeps start anchor at the min-width threshold', () => {
+    const atThreshold = resolveGanttBarLabelPresentation(100, 72);
+    expect(atThreshold.textAnchor).toBe('start');
+    expect(atThreshold.x).toBe(110);
+
+    const aboveThreshold = resolveGanttBarLabelPresentation(100, 73);
+    expect(aboveThreshold.textAnchor).toBe('middle');
+    expect(aboveThreshold.x).toBe(100 + (73 - 32) / 2);
+  });
+
+  it('resolveGanttYearLabelPlacement clamps the trailing year inside the chart right edge', () => {
+    const chartAreaRightX = 500;
+    const cramped = resolveGanttYearLabelPlacement({
+      segmentX: 480,
+      segmentWidth: 40,
+      chartAreaRightX,
+      isLastSegment: true
+    });
+    expect(cramped.textAnchor).toBe('end');
+    expect(cramped.x).toBe(chartAreaRightX - 4);
+    expect(cramped.x).toBeLessThan(480 + 40);
+  });
+
+  it('shouldShowGanttYearOnAxis marks year breaks on January month segments after the first label', () => {
+    expect(shouldShowGanttYearOnAxis(new Date('2026-01-01'), GanttTimeUnit.Month, false)).toBe(true);
+    expect(shouldShowGanttYearOnAxis(new Date('2026-04-01'), GanttTimeUnit.Month, false)).toBe(false);
+    expect(shouldShowGanttYearOnAxis(new Date('2026-01-01'), GanttTimeUnit.Day, false)).toBe(true);
+    expect(shouldShowGanttYearOnAxis(new Date('2026-01-02'), GanttTimeUnit.Day, false)).toBe(false);
+  });
+
+  it('getNextGanttTimeSegment advances month and week boundaries', () => {
+    const month = getNextGanttTimeSegment(new Date('2026-03-15'), GanttTimeUnit.Month);
+    expect(month).not.toBeNull();
+    expect(month!.start.toISOString().slice(0, 10)).toBe('2026-03-01');
+    expect(month!.end.toISOString().slice(0, 10)).toBe('2026-04-01');
+
+    const week = getNextGanttTimeSegment(new Date('2026-03-18'), GanttTimeUnit.Week);
+    expect(week).not.toBeNull();
+    expect(week!.start.getDay()).toBe(1);
+    expect(daysBetween(week!.start, week!.end)).toBe(7);
+  });
+
+  it('getGanttTimeLabel appends unit suffixes for month and quarter scales', () => {
+    const suffixes = { day: '日', month: '月', quarter: 'Q' };
+    expect(getGanttTimeLabel(new Date('2026-03-01'), GanttTimeUnit.Month, suffixes)).toBe('3月');
+    expect(getGanttTimeLabel(new Date('2026-07-01'), GanttTimeUnit.Quarter, suffixes)).toBe('Q3');
+  });
+
+  it('buildGanttTimeAxisSegments shows year on later January months', () => {
+    const scale = { unit: GanttTimeUnit.Month, interval: 1 };
+    const segments = buildGanttTimeAxisSegments({
+      visibleStart: new Date('2026-01-01'),
+      visibleEnd: new Date('2027-03-31'),
+      marginLeft: 80,
+      chartWidth: 900,
+      timeScale: scale,
+      labelSuffixes: { day: '日', month: '月', quarter: 'Q' }
+    });
+    const january2027 = segments.find((segment) => segment.year === 2027 && segment.month === 1);
+    expect(january2027).toBeDefined();
+    expect(january2027!.showYear).toBe(true);
+  });
+
+  it('computeGanttFieldRowHighlightY offsets rows below the header', () => {
+    expect(
+      computeGanttFieldRowHighlightY({ targetFieldIndex: 0, rowHeight: 68, headerHeight: 60 })
+    ).toBe(60);
+    expect(
+      computeGanttFieldRowHighlightY({ targetFieldIndex: 2, rowHeight: 68, headerHeight: 60 })
+    ).toBe(196);
+  });
+
+  it('computeGanttBarLabelPosition defers horizontal layout to bar label presentation', () => {
+    const narrow = computeGanttBarLabelPosition({
+      barX: 100,
+      barWidth: 40,
+      labelReserve: 32,
+      barY: 200,
+      barHeight: 48
+    });
+    expect(narrow.x).toBe(110);
+    expect(narrow.y).toBe(229);
   });
 });
