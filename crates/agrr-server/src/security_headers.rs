@@ -114,4 +114,62 @@ mod tests {
             "csp report-only header"
         );
     }
+
+    #[tokio::test]
+    async fn security_headers_middleware_preserves_upstream_values() {
+        use axum::http::HeaderValue;
+        use axum::response::Response;
+
+        let app = apply_security_headers_layer(Router::new().route(
+            "/prefixed",
+            get(|| async {
+                let mut response = Response::new(Body::from("ok"));
+                response.headers_mut().insert(
+                    header::STRICT_TRANSPORT_SECURITY,
+                    HeaderValue::from_static("max-age=60"),
+                );
+                response.headers_mut().insert(
+                    header::X_FRAME_OPTIONS,
+                    HeaderValue::from_static("DENY"),
+                );
+                response
+            }),
+        ));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/prefixed")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        let headers = response.headers();
+        assert_eq!(
+            "max-age=60",
+            headers
+                .get(header::STRICT_TRANSPORT_SECURITY)
+                .expect("hsts")
+                .to_str()
+                .expect("hsts value")
+        );
+        assert_eq!(
+            "DENY",
+            headers
+                .get(header::X_FRAME_OPTIONS)
+                .expect("frame")
+                .to_str()
+                .expect("frame value")
+        );
+        assert_eq!(
+            X_CONTENT_TYPE_OPTIONS,
+            headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .expect("nosniff")
+                .to_str()
+                .expect("nosniff value")
+        );
+    }
 }
