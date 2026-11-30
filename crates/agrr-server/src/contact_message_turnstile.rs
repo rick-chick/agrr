@@ -306,4 +306,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn parse_verify_response_maps_unknown_error_codes_to_rejected() {
+        match TurnstileVerifier::parse_verify_response(
+            r#"{"success":false,"error-codes":["unexpected-turnstile-code"]}"#,
+        ) {
+            CaptchaVerifyResult::Rejected(message) => {
+                assert!(message.contains("unexpected-turnstile-code"), "{message}");
+            }
+            other => panic!("expected rejected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_verify_response_uses_default_message_when_error_codes_empty() {
+        match TurnstileVerifier::parse_verify_response(
+            r#"{"success":false,"error-codes":[]}"#,
+        ) {
+            CaptchaVerifyResult::Rejected(message) => {
+                assert_eq!(message, "Turnstile verification failed");
+            }
+            other => panic!("expected rejected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_verify_response_maps_timeout_or_duplicate_to_rejected() {
+        match TurnstileVerifier::parse_verify_response(
+            r#"{"success":false,"error-codes":["timeout-or-duplicate"]}"#,
+        ) {
+            CaptchaVerifyResult::Rejected(message) => {
+                assert!(message.contains("timeout-or-duplicate"), "{message}");
+            }
+            other => panic!("expected rejected, got {other:?}"),
+        }
+    }
+
 }
