@@ -73,6 +73,13 @@ mod tests {
     }
 
     #[test]
+    fn extend_failure_ignores_non_object_extra() {
+        let base = single_failure("base");
+        let body = extend_failure(base.clone(), json!("not-an-object"));
+        assert_eq!(body, base);
+    }
+
+    #[test]
     fn extend_failure_merges_extra_fields() {
         let base = single_failure("weather_data_not_ready");
         let body = extend_failure(

@@ -227,6 +227,37 @@ mod tests {
         restore_env("AGRR_BACKDOOR_ALLOW_ADMIN_CHANGES", prev_break_glass);
     }
 
+    #[test]
+    fn runtime_env_prefers_agrr_env_over_rails_env() {
+        let prev_agrr = std::env::var("AGRR_ENV").ok();
+        let prev_rails = std::env::var("RAILS_ENV").ok();
+
+        std::env::set_var("AGRR_ENV", "production");
+        std::env::set_var("RAILS_ENV", "development");
+        assert_eq!(runtime_env(), "production");
+        assert!(is_production());
+
+        restore_env("AGRR_ENV", prev_agrr);
+        restore_env("RAILS_ENV", prev_rails);
+    }
+
+    #[test]
+    fn runtime_env_falls_back_to_rails_env_then_development() {
+        let prev_agrr = std::env::var("AGRR_ENV").ok();
+        let prev_rails = std::env::var("RAILS_ENV").ok();
+
+        std::env::remove_var("AGRR_ENV");
+        std::env::set_var("RAILS_ENV", "test");
+        assert_eq!(runtime_env(), "test");
+        assert!(!is_production());
+
+        std::env::remove_var("RAILS_ENV");
+        assert_eq!(runtime_env(), "development");
+
+        restore_env("AGRR_ENV", prev_agrr);
+        restore_env("RAILS_ENV", prev_rails);
+    }
+
     fn restore_env(key: &str, value: Option<String>) {
         match value {
             Some(v) => std::env::set_var(key, v),

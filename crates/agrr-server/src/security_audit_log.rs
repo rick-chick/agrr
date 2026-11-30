@@ -142,6 +142,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn format_omits_optional_fields_when_unset() {
+        let line = format_security_audit_log(&SecurityAuditRecord::new(
+            SecurityAuditEventType::Logout,
+            Some(3),
+        ));
+        let json: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
+        assert_eq!("logout", json["event_type"].as_str().unwrap());
+        assert_eq!(3, json["user_id"].as_i64().unwrap());
+        assert!(json.get("resource_type").is_none());
+        assert!(json.get("resource_id").is_none());
+        assert!(json.get("action").is_none());
+    }
+
+    #[test]
     fn format_includes_required_fields_as_json() {
         let line = format_security_audit_log(&SecurityAuditRecord {
             event_type: SecurityAuditEventType::LoginSuccess,

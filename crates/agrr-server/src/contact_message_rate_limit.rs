@@ -131,6 +131,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parse_limit_config_supports_day_and_second_suffixes() {
+        assert_eq!(
+            parse_limit_config("2/day"),
+            ContactMessageRateLimitConfig {
+                limit: 2,
+                period_secs: 86_400,
+            }
+        );
+        assert_eq!(
+            parse_limit_config("20/sec"),
+            ContactMessageRateLimitConfig {
+                limit: 20,
+                period_secs: 1,
+            }
+        );
+    }
+
+    #[test]
     fn parse_limit_config_supports_per_minute_and_plain_number() {
         assert_eq!(
             parse_limit_config("10/min"),
