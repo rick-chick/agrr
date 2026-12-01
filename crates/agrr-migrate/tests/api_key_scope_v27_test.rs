@@ -44,9 +44,12 @@ fn updated_at_for_email(conn: &rusqlite::Connection, email: &str) -> String {
 fn reapply_v27_migration(db: &TestDb) {
     let conn = db.conn();
     let deleted = conn
-        .execute("DELETE FROM refinery_schema_history WHERE version = 27", [])
+        .execute("DELETE FROM refinery_schema_history WHERE version >= 27", [])
         .unwrap();
-    assert_eq!(1, deleted, "V27 must be recorded in refinery_schema_history before reapply");
+    assert!(
+        deleted >= 1,
+        "V27+ must be recorded in refinery_schema_history before reapply"
+    );
     conn.close().unwrap();
     schema::run_primary(&db.paths.primary).expect("reapply V27");
 }

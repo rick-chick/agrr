@@ -1,4 +1,8 @@
 (function () {
+  try {
+    fetch('/api/v1/daemon/wakeup', { method: 'GET', credentials: 'include' }).catch(function () {});
+  } catch (_e) {}
+
   var SIDEBAR_CTA_CLASS = 'agrr-research-sidebar-cta';
   var MOBILE_CTA_CLASS = 'agrr-research-mobile-cta';
   var INLINE_CTA_CLASS = 'agrr-gdd-simulate-cta';

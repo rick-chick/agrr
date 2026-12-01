@@ -26,6 +26,31 @@ export const HOME_DEMO_HINT_I18N_KEYS = [
   'home.index.demo.hints.add'
 ] as const;
 
+export const HOME_INDEX_ACCOUNT_I18N_KEYS = {
+  title: 'home.index.account.title',
+  lead: 'home.index.account.lead',
+  cta: 'home.index.account.cta',
+  ctaLoggedIn: 'home.index.account.cta_logged_in'
+} as const;
+
+export const HOME_INDEX_ACCOUNT_BENEFITS = [
+  {
+    icon: '🌾',
+    titleKey: 'home.index.account.benefits.farms.title',
+    descKey: 'home.index.account.benefits.farms.description'
+  },
+  {
+    icon: '📋',
+    titleKey: 'home.index.account.benefits.work.title',
+    descKey: 'home.index.account.benefits.work.description'
+  },
+  {
+    icon: '🌦️',
+    titleKey: 'home.index.account.benefits.reschedule.title',
+    descKey: 'home.index.account.benefits.reschedule.description'
+  }
+] as const;
+
 export const HOME_INDEX_FEATURES = [
   {
     icon: '📈',
@@ -50,5 +75,7 @@ export const HOME_INDEX_CATALOG_KEYS = [
   ...Object.values(HOME_INDEX_DEMO_UI_I18N_KEYS),
   ...HOME_DEMO_HINT_I18N_KEYS,
   ...Object.values(HOME_INDEX_FEATURES_HEADING_I18N_KEYS),
-  ...HOME_INDEX_FEATURES.flatMap((feature) => [feature.titleKey, feature.descKey])
+  ...HOME_INDEX_FEATURES.flatMap((feature) => [feature.titleKey, feature.descKey]),
+  ...Object.values(HOME_INDEX_ACCOUNT_I18N_KEYS),
+  ...HOME_INDEX_ACCOUNT_BENEFITS.flatMap((benefit) => [benefit.titleKey, benefit.descKey])
 ] as const;

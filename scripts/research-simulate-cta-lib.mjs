@@ -188,6 +188,9 @@ export function verifyResearchCtaAsset(assetContent) {
   if (assetContent.includes('attachPublicPlanNavigation')) {
     errors.push('still contains attachPublicPlanNavigation (stale pre-#484 asset)');
   }
+  if (!assetContent.includes('/api/v1/daemon/wakeup')) {
+    errors.push('missing daemon wakeup fetch');
+  }
   return errors;
 }
 

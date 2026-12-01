@@ -68,7 +68,9 @@ const ENTRY_SCHEDULE_UI_KEYS = [
   'entrySchedule.stages',
   'entrySchedule.ctaSectionTitle',
   'entrySchedule.ctaPublicPlan',
-  'entrySchedule.ctaCropSetup'
+  'entrySchedule.ctaCropSetup',
+  'entrySchedule.signinCallout.lead',
+  'entrySchedule.signinCallout.cta'
 ] as const;
 
 const ENTRY_SCHEDULE_API_KEYS = [

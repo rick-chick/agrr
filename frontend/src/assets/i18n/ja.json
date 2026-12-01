@@ -2024,6 +2024,10 @@
         "title": "栽培スケジュール",
         "month_format": "{{month}}月"
       },
+      "gantt_save": {
+        "cta": "この計画を無料で保存",
+        "hint": "ログイン後、自動でマイプランに保存されます"
+      },
       "crop_palette": {
         "title": "作物を追加",
         "toggle": "パネルを開閉",
@@ -3435,7 +3439,13 @@
     "privacy": "プライバシーポリシー",
     "terms": "利用規約",
     "login": "ログイン",
+    "sign_in": {
+      "primary": "無料で始める",
+      "secondary": "ログイン"
+    },
     "logout": "ログアウト",
+    "user_fallback": "アカウント",
+    "user_account_aria": "ログイン中のアカウント: {{email}}",
     "api_keys": "APIキー管理",
     "account": "アカウントとデータ",
     "admin": "管理画面",
@@ -3503,6 +3513,26 @@
           "title": "成長予測",
           "description": "積算温度（GDD）を活用し、作物の成長段階を予測します。"
         }
+      },
+      "account": {
+        "title": "無料アカウントでできること",
+        "lead": "お試しで作った作付け計画を保存し、圃場管理から日々の作業記録・天候対応まで一気通貫で続けられます。",
+        "benefits": {
+          "farms": {
+            "title": "マイ圃場・作物の保存管理",
+            "description": "ご自身の圃場面積や作物を登録し、複数シーズンの作付け計画をいつでも見直せます。"
+          },
+          "work": {
+            "title": "作業予定の確認と実績記録",
+            "description": "計画から生成された作業予定を確認し、日々の作業記録と GDD の進捗を比較できます。"
+          },
+          "reschedule": {
+            "title": "天候変化に合わせたリスケ提案",
+            "description": "悪天候や生育のずれが起きたとき、調整案をプレビューしてから計画に反映できます。"
+          }
+        },
+        "cta": "無料で始める（Googleでサインイン）",
+        "cta_logged_in": "マイプランを開く"
       }
     }
   },
@@ -3904,8 +3934,19 @@
       "admin_required": "管理者権限が必要です。"
     },
     "login": {
-      "title": "ログイン - AGRR (Agriculture Resource and Rotation planner)",
-      "subtitle": "Agriculture Resource and Rotation planner",
+      "title": "無料でAGRRを始める",
+      "subtitle": "Googleアカウントでかんたんサインイン（利用料は無料）",
+      "auto_save_banner": "ログイン後、作成中の公開計画は自動でマイプランに保存されます。",
+      "reassurance": {
+        "free": "初期費用・月額ともに無料で始められます。",
+        "google_scopes": "Googleから取得するのはメールアドレスのみです。"
+      },
+      "benefits": {
+        "title": "ログイン後に使える機能",
+        "save": "作付け計画をマイプランに保存し、いつでも編集",
+        "work": "作業予定の確認と実績の記録（GDD 比較）",
+        "reschedule": "天候変化に合わせた栽培計画のリスケ提案"
+      },
       "google_button": "Googleでサインイン",
       "oauth_not_configured_title": "Google OAuth認証が設定されていません",
       "oauth_not_configured_description": "管理者にお問い合わせください。",
@@ -4066,7 +4107,7 @@
         "title": "1. 収集する情報",
         "intro": "当サービスは、以下の情報を収集する場合があります：",
         "items": [
-          "Google OAuth認証を通じて取得する情報（メールアドレス、氏名、プロフィール画像）",
+          "Google OAuth認証を通じて取得する情報（メールアドレス）",
           "ユーザーが入力した圃場情報、作物情報、栽培計画データ",
           "アクセスログ、IPアドレス、ブラウザ情報",
           "Cookie及び類似技術により収集される情報"
@@ -4319,6 +4360,10 @@
     "ctaSectionTitle": "次のステップ",
     "ctaPublicPlan": "この作物で無料計画を作る",
     "ctaCropSetup": "作物マスタを整備する",
+    "signinCallout": {
+      "lead": "無料アカウントで保存すると、自分の圃場管理や作業記録・天候リスケまで続けられます。",
+      "cta": "無料で始める / ログイン"
+    },
     "steps": {
       "farm": "農場",
       "crop": "作物"

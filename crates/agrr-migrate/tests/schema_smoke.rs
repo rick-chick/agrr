@@ -9,6 +9,11 @@ fn embedded_primary_latest_version_includes_v5() {
 }
 
 #[test]
+fn embedded_primary_latest_version_includes_v28() {
+    assert!(schema::embedded_primary_latest_version() >= 28_i64);
+}
+
+#[test]
 fn schema_up_to_date_false_when_primary_stuck_at_v2() {
     let dir = tempdir().unwrap();
     let primary = dir.path().join("primary.sqlite3");

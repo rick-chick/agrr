@@ -134,6 +134,40 @@
   line-height: var(--line-height-loose);
 }
 
+.account-section {
+  padding: var(--space-10) var(--space-5);
+  max-width: calc(75 * var(--font-size-base));
+  margin: 0 auto;
+  text-align: center;
+}
+
+.account-section h2 {
+  font-size: var(--font-size-2xl);
+  margin-bottom: var(--space-4);
+  color: var(--color-text);
+}
+
+.account-section__lead {
+  font-size: var(--font-size-lg);
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-loose);
+  margin-bottom: var(--space-8);
+  max-width: calc(42 * var(--font-size-base));
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.account-section__grid {
+  margin-bottom: var(--space-8);
+}
+
+.account-section__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .cta-section {
   text-align: center;
   padding: var(--space-10) var(--space-5);
@@ -170,6 +204,10 @@
     padding: var(--space-4) var(--space-2);
   }
 
+  .account-section {
+    padding: var(--space-4) var(--space-2);
+  }
+
   .cta-section {
     padding: var(--space-4) var(--space-2);
   }
@@ -195,6 +233,7 @@
   }
 
   .features-section,
+  .account-section,
   .cta-section {
     padding: var(--space-3) var(--space-2);
   }

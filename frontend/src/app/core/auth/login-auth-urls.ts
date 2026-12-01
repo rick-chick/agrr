@@ -176,3 +176,25 @@ export function buildMockLoginUrl(
   const returnTo = encodeURIComponent(oauthReturnToUrl(location));
   return `${apiBase}/auth/test/mock_login_as/${user}?return_to=${returnTo}`;
 }
+
+export function shouldShowPublicPlanAutoSaveBanner(
+  returnTo: string | null | undefined,
+  hasPendingPublicPlanSave: boolean
+): boolean {
+  if (hasPendingPublicPlanSave) {
+    return true;
+  }
+  if (!returnTo) {
+    return false;
+  }
+  try {
+    const parsed = new URL(returnTo);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    const path = parsed.pathname.replace(/\/+$/, '') || '/';
+    return path === '/public-plans/results' || path.endsWith('/public-plans/results');
+  } catch {
+    return false;
+  }
+}

@@ -12,3 +12,13 @@
   max-width: 100%;
   box-sizing: border-box;
 }
+
+.public-plan-results__gantt-prefix {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.public-plan-results__gantt-save-cta {
+  white-space: nowrap;
+}

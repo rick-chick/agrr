@@ -62,20 +62,24 @@ describe('PublicPlanResultsNextStepsComponent', () => {
     fixture = TestBed.createComponent(PublicPlanResultsNextStepsComponent);
   });
 
-  it('shows login CTA link on step 1 when guest', () => {
+  it('shows login save button on step 1 when guest and emits saveRequest on click', () => {
     fixture.componentInstance.isLoggedIn = false;
     fixture.componentInstance.savedPrivatePlanId = null;
-    fixture.componentInstance.loginReturnTo =
-      'http://localhost:4200/public-plans/results?planId=1';
     fixture.detectChanges();
 
-    const loginLink = fixture.nativeElement.querySelector(
-      'a.btn.btn-primary.public-plan-results-next-steps__cta'
+    const saveSpy = vi.fn();
+    fixture.componentInstance.saveRequest.subscribe(saveSpy);
+
+    const loginSaveButton = fixture.nativeElement.querySelector(
+      'button.btn.btn-primary.public-plan-results-next-steps__cta'
     );
-    expect(loginLink).not.toBeNull();
-    expect(loginLink.textContent).toContain('ログインして保存');
-    expect(loginLink.getAttribute('href')).toContain('/login');
+    expect(loginSaveButton).not.toBeNull();
+    expect(loginSaveButton.textContent).toContain('ログインして保存');
+    expect(fixture.nativeElement.querySelector('a.public-plan-results-next-steps__cta')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('上のボタンで保存');
+
+    loginSaveButton.click();
+    expect(saveSpy).toHaveBeenCalledTimes(1);
 
     const locked = fixture.nativeElement.querySelectorAll(
       '.public-plan-results-next-steps__locked'

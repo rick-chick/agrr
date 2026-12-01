@@ -82,7 +82,7 @@ us:
         title: "1. Information We Collect"
         intro: "The Service may collect the following information:"
         items:
-          - "Information obtained through Google OAuth authentication (email address, name, profile picture)"
+          - "Information obtained through Google OAuth authentication (email address)"
           - "Field information, crop information, and cultivation plan data entered by users"
           - "Access logs, IP addresses, browser information"
           - "Information collected through cookies and similar technologies"

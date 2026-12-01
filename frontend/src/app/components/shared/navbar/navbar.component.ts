@@ -9,6 +9,7 @@ import { NavDropdownComponent } from '../nav-dropdown/nav-dropdown.component';
 import { LanguageSwitcherComponent } from '../language-switcher/language-switcher.component';
 import { BackendWarmupLoadingComponent } from '../backend-warmup-loading/backend-warmup-loading.component';
 import { BACKEND_WARMUP_I18N } from '../../../core/backend-warmup/backend-warmup';
+import { emailLocalPart } from '../../../domain/auth/email-local-part';
 
 /** 画面完結のドロップダウンは app-nav-dropdown に委譲。ここは認証・リンク構成だけ。 */
 @Component({
@@ -86,13 +87,19 @@ import { BACKEND_WARMUP_I18N } from '../../../core/backend-warmup/backend-warmup
             {{ 'status.retry' | translate }}
           </button>
         } @else if (user) {
-          <span class="user-name">{{ displayUserName(user) }}</span>
+          <span
+            class="user-name"
+            [attr.title]="userEmailTitle(user)"
+            [attr.aria-label]="userAccountAriaLabel(user)"
+          >{{ displayUserName(user) }}</span>
           <button class="logout-button" type="button" (click)="logout.emit()">
             {{ 'nav.logout' | translate }}
           </button>
         } @else {
-          <a class="login-link" routerLink="/login" [queryParams]="loginReturnQuery">
-            {{ 'nav.login' | translate }}
+          <a class="login-link login-link--signup" routerLink="/login" [queryParams]="loginReturnQuery">
+            <span class="login-link__primary">{{ 'nav.sign_in.primary' | translate }}</span>
+            <span class="login-link__divider" aria-hidden="true">/</span>
+            <span class="login-link__secondary">{{ 'nav.sign_in.secondary' | translate }}</span>
           </a>
         }
       </div>
@@ -215,11 +222,25 @@ export class NavbarComponent implements OnInit, OnDestroy {
     return `${origin}${reportPath}`;
   }
 
-  /** Dev mock users keep API name「開発者」; show locale-aware short label in the header. */
+  /** Dev mock users keep locale-aware short label; otherwise email local part or i18n fallback. */
   displayUserName(user: CurrentUser): string {
     const mapped = this.devMockDisplayName(user.email);
     if (mapped) return mapped;
-    return user.name ?? 'User';
+    const local = emailLocalPart(user.email);
+    if (local) return local;
+    return this.translate.instant('nav.user_fallback');
+  }
+
+  userEmailTitle(user: CurrentUser): string | null {
+    const trimmed = user.email?.trim();
+    if (!trimmed || emailLocalPart(user.email) === null) return null;
+    return trimmed;
+  }
+
+  userAccountAriaLabel(user: CurrentUser): string | null {
+    const trimmed = user.email?.trim();
+    if (!trimmed || emailLocalPart(user.email) === null) return null;
+    return this.translate.instant('nav.user_account_aria', { email: trimmed });
   }
 
   private devMockDisplayName(email: string | null | undefined): string | null {

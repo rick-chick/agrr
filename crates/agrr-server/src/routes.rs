@@ -1,5 +1,6 @@
 //! HTTP API routes (BC slices) not yet owned by feature modules.
 
+use crate::daemon_wakeup::api_v1_daemon_wakeup;
 use crate::scheduler_weather_update::trigger_scheduler_weather_update;
 use crate::state::AppState;
 use agrr_adapters_agrr::{use_agrr_daemon_enabled, AgrrDaemonClient};
@@ -17,6 +18,7 @@ pub fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(api_v1_health))
         .route("/api/v1/ready", get(api_v1_ready))
+        .route("/api/v1/daemon/wakeup", get(api_v1_daemon_wakeup))
         .route(
             "/api/v1/internal/jobs/trigger_weather_update",
             post(trigger_weather_update),
