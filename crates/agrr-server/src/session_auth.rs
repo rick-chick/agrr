@@ -140,4 +140,48 @@ mod tests {
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         );
     }
+
+    fn pool_with_anonymous_user(anonymous_id: i64) -> SqlitePool {
+        let pool = session_test_pool();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO users (id, email, is_anonymous) VALUES (?1, NULL, 1)",
+                rusqlite::params![anonymous_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        pool
+    }
+
+    #[test]
+    fn user_id_from_session_or_anonymous_uses_session_when_cookie_present() {
+        let pool = pool_with_anonymous_user(1);
+        let lookup = SessionLookupSqliteGateway::new(pool.clone());
+        let session = lookup.create_for_user(42).expect("session");
+        let state = test_app_state(pool);
+        let jar = CookieJar::new().add(Cookie::new("session_id", session.session_id));
+
+        assert_eq!(user_id_from_session_or_anonymous(&state, &jar), Ok(42));
+    }
+
+    #[test]
+    fn user_id_from_session_or_anonymous_falls_back_to_anonymous_user_without_cookie() {
+        let pool = pool_with_anonymous_user(99);
+        let state = test_app_state(pool);
+        let jar = CookieJar::new();
+
+        assert_eq!(user_id_from_session_or_anonymous(&state, &jar), Ok(99));
+    }
+
+    #[test]
+    fn user_id_from_session_or_anonymous_returns_unauthorized_when_no_anonymous_row() {
+        let state = test_app_state(session_test_pool());
+        let jar = CookieJar::new();
+
+        assert_eq!(
+            user_id_from_session_or_anonymous(&state, &jar),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
 }
