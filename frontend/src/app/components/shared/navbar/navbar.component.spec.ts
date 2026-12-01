@@ -99,6 +99,7 @@ describe('NavbarComponent', () => {
       const span = userNameSpan();
       expect(span.textContent?.trim()).toBe('Account');
       expect(span.getAttribute('title')).toBeNull();
+      expect(span.getAttribute('aria-label')).toBeNull();
     }
   });
 

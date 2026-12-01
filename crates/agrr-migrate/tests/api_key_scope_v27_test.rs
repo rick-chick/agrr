@@ -7,9 +7,9 @@ fn insert_scope_fixture(conn: &rusqlite::Connection, email: &str, scopes: Option
     conn.execute(
         "INSERT INTO users (email, name, google_id, avatar_url, is_anonymous, admin,
          api_key_hash, api_key, api_key_scopes, created_at, updated_at)
-         VALUES (?1, ?2, NULL, NULL, 0, 0, ?3, ?4, ?5, datetime('now'), datetime('now'))",
+         VALUES (?1, NULL, NULL, NULL, 0, 0, ?2, ?3, ?4,
+                 '2025-01-01 00:00:00', '2025-01-01 00:00:00')",
         rusqlite::params![
-            email,
             email,
             format!("hash-{}", email),
             if email.contains("plaintext") {

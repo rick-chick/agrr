@@ -277,6 +277,13 @@
   .auth {
     order: 2;
     margin-left: auto;
+    min-width: 0;
+    max-width: 65%;
+  }
+
+  .user-name {
+    min-width: 0;
+    max-width: min(10rem, 100%);
   }
 }
 
