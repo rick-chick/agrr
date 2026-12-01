@@ -93,4 +93,14 @@ mod tests {
         assert_eq!("fetching", body["weather_data_status"].as_str().unwrap());
         assert_eq!(42, body["weather_data_progress"].as_i64().unwrap());
     }
+
+    #[test]
+    fn extend_failure_treats_non_object_base_as_empty_map() {
+        let body = extend_failure(
+            json!("not-an-object-base"),
+            json!({ "weather_data_status": "ready" }),
+        );
+        assert_eq!("ready", body["weather_data_status"].as_str().unwrap());
+        assert!(body.get("errors").is_none());
+    }
 }
