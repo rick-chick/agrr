@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, ChangeDetectorRef, ElementRef, ViewChild, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { PlanDisplayNamePipe } from '../../core/plan-display-name.pipe';
 import { PlanListView, PlanListViewState } from './plan-list.view';
@@ -11,6 +11,9 @@ import { UndoToastService } from '../../services/undo-toast.service';
 import { FlashMessageService } from '../../services/flash-message.service';
 import { applyPendingUndoToastViewEffects } from '../../core/view-effects/pending-undo-toast-view.effects';
 import { applyPendingErrorFlashViewEffects } from '../../core/view-effects/pending-error-flash-view.effects';
+import { applyPendingFlashAndNavigationViewEffects } from '../../core/view-effects/pending-success-flash-view.effects';
+import { SavePublicPlanUseCase } from '../../usecase/public-plans/save-public-plan.usecase';
+import { peekPendingPublicPlanSave } from '../../services/public-plans/pending-public-plan-save';
 import { CardListSkeletonComponent } from '../shared/skeleton/card-list-skeleton.component';
 import {
   planListCardTitle,
@@ -28,7 +31,10 @@ const initialControl: PlanListViewState = {
   warmupMessageKey: null,
   plans: [],
   pendingUndoToast: null,
-  pendingErrorFlash: null
+  pendingErrorFlash: null,
+  pendingSuccessFlash: null,
+  pendingNavigation: null,
+  savingPublicPlan: false
 };
 
 @Component({
@@ -43,6 +49,40 @@ const initialControl: PlanListViewState = {
         <p class="page-description">{{ 'plans.index.description' | translate }}</p>
       </header>
       <section class="section-card" aria-labelledby="page-title">
+        @if (showPublicPlanHandoffBanner) {
+          <aside
+            class="plan-list-handoff-banner"
+            role="region"
+            [attr.aria-label]="'plans.index.public_plan_handoff_banner.title' | translate"
+          >
+            <h2 class="plan-list-handoff-banner__title">
+              {{ 'plans.index.public_plan_handoff_banner.title' | translate }}
+            </h2>
+            <p class="plan-list-handoff-banner__lead">
+              {{ 'plans.index.public_plan_handoff_banner.lead' | translate }}
+            </p>
+            <div class="plan-list-handoff-banner__actions">
+              <button
+                type="button"
+                class="btn btn-primary"
+                [disabled]="control.savingPublicPlan"
+                (click)="savePublicPlanHandoff()"
+              >
+                {{ 'plans.index.public_plan_handoff_banner.save_cta' | translate }}
+              </button>
+              <a
+                class="btn btn-secondary"
+                [routerLink]="['/public-plans/results']"
+                [queryParams]="{ planId: resolvedHandoffPlanId() }"
+              >
+                {{ 'plans.index.public_plan_handoff_banner.view_results' | translate }}
+              </a>
+              <button type="button" class="btn-link plan-list-handoff-banner__dismiss" (click)="dismissHandoffBanner()">
+                {{ 'plans.index.public_plan_handoff_banner.dismiss' | translate }}
+              </button>
+            </div>
+          </aside>
+        }
         @if (control.loading || control.errorIsWarmup) {
           <app-card-list-skeleton class="list-loading-skeleton" />
           <app-backend-warmup-loading
@@ -238,8 +278,12 @@ export class PlanListComponent implements PlanListView, OnInit {
   private readonly undoToast = inject(UndoToastService);
   private readonly flashMessage = inject(FlashMessageService);
   private readonly publicPlanStore = inject(PublicPlanStore);
+  private readonly savePublicPlanUseCase = inject(SavePublicPlanUseCase);
+  private readonly router = inject(Router);
   private readonly translate = inject(TranslateService);
   private readonly cdr = inject(ChangeDetectorRef);
+
+  private handoffDismissed = false;
 
   @ViewChild('deleteConfirmDialog') deleteConfirmDialogRef?: ElementRef<HTMLDialogElement>;
 
@@ -252,8 +296,38 @@ export class PlanListComponent implements PlanListView, OnInit {
   private sortedPlansSource: PlanListPlan[] | null = null;
 
   get publicPlanHandoffId(): number | null {
+  return this.resolvedHandoffPlanId();
+  }
+
+  get showPublicPlanHandoffBanner(): boolean {
+    return !this.handoffDismissed && this.resolvedHandoffPlanId() !== null;
+  }
+
+  resolvedHandoffPlanId(): number | null {
+    const pending = peekPendingPublicPlanSave();
+    if (pending?.planId && pending.planId > 0) {
+      return pending.planId;
+    }
     const planId = this.publicPlanStore.state.planId;
     return planId != null && planId > 0 ? planId : null;
+  }
+
+  savePublicPlanHandoff(): void {
+    const planId = this.resolvedHandoffPlanId();
+    if (!planId || this.control.savingPublicPlan) {
+      return;
+    }
+    this.control = {
+      ...this.control,
+      savingPublicPlan: true,
+      pendingErrorFlash: null
+    };
+    this.savePublicPlanUseCase.execute({ planId });
+  }
+
+  dismissHandoffBanner(): void {
+    this.handoffDismissed = true;
+    this.publicPlanStore.reset();
   }
 
   private _control: PlanListViewState = initialControl;
@@ -261,9 +335,16 @@ export class PlanListComponent implements PlanListView, OnInit {
     return this._control;
   }
   set control(value: PlanListViewState) {
-    const next = applyPendingUndoToastViewEffects(
-      applyPendingErrorFlashViewEffects(value, { flash: this.flashMessage }),
-      { toast: this.undoToast }
+    if (value.pendingNavigation) {
+      this.publicPlanStore.reset();
+      this.handoffDismissed = true;
+    }
+    const next = applyPendingFlashAndNavigationViewEffects(
+      applyPendingUndoToastViewEffects(
+        applyPendingErrorFlashViewEffects(value, { flash: this.flashMessage }),
+        { toast: this.undoToast }
+      ),
+      { flash: this.flashMessage, router: this.router }
     );
     this._control = next;
     this.cdr.markForCheck();

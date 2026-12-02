@@ -2441,7 +2441,14 @@
         "more_actions": "その他の操作"
       },
       "initial_setup": "初回セットアップ",
-      "public_plan_handoff": "公開プランの続きを見る"
+      "public_plan_handoff": "公開プランの続きを見る",
+      "public_plan_handoff_banner": {
+        "title": "作成中の公開計画があります",
+        "lead": "ログインが完了しました。この計画をマイプランに保存して、作業予定の管理を始められます。",
+        "save_cta": "マイプランに保存",
+        "view_results": "結果を確認する",
+        "dismiss": "閉じる"
+      }
     },
     "new": {
       "breadcrumb": "新規作成",
@@ -3939,7 +3946,14 @@
       "auto_save_banner": "ログイン後、作成中の公開計画は自動でマイプランに保存されます。",
       "reassurance": {
         "free": "初期費用・月額ともに無料で始められます。",
-        "google_scopes": "Googleから取得するのはメールアドレスのみです。"
+        "google_scopes": "Googleから取得するのはメールアドレスのみです。",
+        "quick_signin": "パスワード不要・数十秒で完了します。"
+      },
+      "in_app_browser": {
+        "title": "外部ブラウザで開いてください",
+        "body": "アプリ内ブラウザではGoogleサインインがうまく動かないことがあります。Safari または Chrome でこのページを開き直してください。",
+        "copy_url": "このページのURLをコピー",
+        "copy_success": "URLをコピーしました"
       },
       "benefits": {
         "title": "ログイン後に使える機能",

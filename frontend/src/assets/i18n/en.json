@@ -2267,7 +2267,14 @@
         "more_actions": "More actions"
       },
       "initial_setup": "Initial setup wizard",
-      "public_plan_handoff": "Continue your public plan"
+      "public_plan_handoff": "Continue your public plan",
+      "public_plan_handoff_banner": {
+        "title": "You have a public plan in progress",
+        "lead": "You are signed in. Save this plan to My Plans to keep managing task schedules.",
+        "save_cta": "Save to My Plans",
+        "view_results": "View results",
+        "dismiss": "Dismiss"
+      }
     },
     "new": {
       "breadcrumb": "New plan",
@@ -3903,7 +3910,14 @@
       "auto_save_banner": "After signing in, your public plan will be automatically saved to My Plans.",
       "reassurance": {
         "free": "Free to get started with no setup or monthly fee.",
-        "google_scopes": "We only read your email address from Google."
+        "google_scopes": "We only read your email address from Google.",
+        "quick_signin": "No password needed—sign-in takes about a minute."
+      },
+      "in_app_browser": {
+        "title": "Open in your browser",
+        "body": "Google sign-in may not work inside this in-app browser. Reopen this page in Safari or Chrome.",
+        "copy_url": "Copy this page URL",
+        "copy_success": "URL copied"
       },
       "benefits": {
         "title": "What you unlock after signing in",

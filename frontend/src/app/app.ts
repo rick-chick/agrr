@@ -26,6 +26,8 @@ import { AppFatalErrorService } from './core/errors/app-fatal-error.service';
 import { getApiBaseUrl } from './core/api-base-url';
 import { pingDaemonWakeup } from './core/daemon-warmup/ping-daemon-wakeup';
 import { ErrorFallbackComponent } from './components/shared/error-fallback/error-fallback.component';
+import { FlashMessageService } from './services/flash-message.service';
+import { peekPendingPublicPlanSave } from './services/public-plans/pending-public-plan-save';
 
 @Component({
   selector: 'app-root',
@@ -58,6 +60,7 @@ export class App implements OnInit, OnDestroy {
   private readonly fatalErrorService = inject(AppFatalErrorService);
   private readonly http = inject(HttpClient);
   private readonly platformId = inject(PLATFORM_ID);
+  private readonly flashMessage = inject(FlashMessageService);
   private routerSubscription?: Subscription;
   private langChangeSubscription?: Subscription;
 
@@ -123,8 +126,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private async handleOAuthLandingSideEffects(): Promise<void> {
-    await this.maybeTrackGoogleAdsAfterOAuthLanding();
-    await this.maybeNavigatePostLogin();
+    await this.consumeOAuthLandingQuery();
   }
 
   private refreshNavOverdueBadge(): void {
@@ -135,34 +137,40 @@ export class App implements OnInit, OnDestroy {
     this.loadNavOverdueBadgeUseCase.execute();
   }
 
-  /** 認証必須パスは `/?_post_login=` 経由で着地 — セッション確認後にクライアント遷移 */
-  private async maybeNavigatePostLogin(): Promise<void> {
+  /**
+   * OAuth 着地クエリ（`_agrr_oauth`・`_post_login`）を 1 回の遷移で消費する。
+   */
+  private async consumeOAuthLandingQuery(): Promise<void> {
     const tree = this.router.parseUrl(this.router.url);
+    const hadOAuthConversion = tree.queryParams['_agrr_oauth'] === '1';
     const postLogin = tree.queryParams[POST_LOGIN_QUERY_PARAM];
-    if (typeof postLogin !== 'string' || !postLogin) {
-      return;
-    }
-    if (!this.authService.user()) {
+    if (!hadOAuthConversion && (typeof postLogin !== 'string' || !postLogin)) {
       return;
     }
 
-    const target = this.router.parseUrl(postLogin.startsWith('/') ? postLogin : `/${postLogin}`);
-    await this.router.navigateByUrl(target, { replaceUrl: true });
-  }
+    if (hadOAuthConversion) {
+      const sendTo = getGoogleAdsLoginConversionSendTo();
+      if (this.authService.user() && sendTo) {
+        this.googleAnalytics.trackAdsConversion({ send_to: sendTo });
+      }
+      if (this.authService.user() && peekPendingPublicPlanSave() === null) {
+        this.flashMessage.show({
+          type: 'success',
+          text: 'auth.flash.login_success'
+        });
+      }
+      delete tree.queryParams['_agrr_oauth'];
+    }
 
-  /** OAuth（または開発用モックログイン）直後のみバックエンドが付与するクエリ `_agrr_oauth=1` を消費して Google 広告コンバージョンを送る。 */
-  private async maybeTrackGoogleAdsAfterOAuthLanding(): Promise<void> {
-    const tree = this.router.parseUrl(this.router.url);
-    if (tree.queryParams['_agrr_oauth'] !== '1') {
+    if (typeof postLogin === 'string' && postLogin && this.authService.user()) {
+      delete tree.queryParams[POST_LOGIN_QUERY_PARAM];
+      const target = this.router.parseUrl(postLogin.startsWith('/') ? postLogin : `/${postLogin}`);
+      await this.router.navigateByUrl(target, { replaceUrl: true });
       return;
     }
 
-    const sendTo = getGoogleAdsLoginConversionSendTo();
-    if (this.authService.user() && sendTo) {
-      this.googleAnalytics.trackAdsConversion({ send_to: sendTo });
+    if (hadOAuthConversion) {
+      await this.router.navigateByUrl(tree, { replaceUrl: true });
     }
-
-    delete tree.queryParams['_agrr_oauth'];
-    await this.router.navigateByUrl(tree, { replaceUrl: true });
   }
 }

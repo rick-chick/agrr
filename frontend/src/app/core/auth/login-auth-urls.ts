@@ -5,6 +5,9 @@ export type DevMockLoginUser = (typeof DEV_MOCK_LOGIN_USERS)[number];
 /** OAuth 後に `/` で受け取り、クライアントルータで遷移する認証必須パス用クエリ */
 export const POST_LOGIN_QUERY_PARAM = '_post_login';
 
+/** ログイン起点で return_to が未指定のときのデフォルト着地先 */
+export const DEFAULT_POST_LOGIN_PATH = '/plans';
+
 const LOGIN_ERROR_I18N_KEYS: Record<string, string> = {
   oauth_denied: 'auth.login.errors.oauth_denied',
   csrf_mismatch: 'auth.login.errors.csrf_mismatch',
@@ -102,7 +105,7 @@ export function oauthLocationForLogin(
 
 /**
  * OAuth / モックログイン完了後の戻り先。
- * - ログインページ開始 → `/`
+ * - ログインページ・トップ開始 → `/?_post_login=/plans`
  * - 認証必須パス → `/?_post_login=...`（`/` のみ GCS 200、クライアント遷移）
  * - 公開フルページパス → その URL（ミラー対象）
  */
@@ -112,20 +115,22 @@ export function oauthReturnToUrl(location: LocationLike | undefined): string {
       typeof globalThis !== 'undefined' && 'location' in globalThis
         ? (globalThis as Window & typeof globalThis).location.origin
         : '';
-    return fallbackOrigin ? `${fallbackOrigin}/` : '/';
+    return fallbackOrigin
+      ? hubWithPostLogin(fallbackOrigin, DEFAULT_POST_LOGIN_PATH)
+      : DEFAULT_POST_LOGIN_PATH;
   }
   let path = location.pathname;
   if (path.length > 1 && path.endsWith('/')) {
     path = path.slice(0, -1);
   }
   const onLoginPath = path === '/login' || path.endsWith('/login');
-  if (onLoginPath) {
-    return `${location.origin}/`;
+  if (onLoginPath || !path || path === '/') {
+    return hubWithPostLogin(location.origin, DEFAULT_POST_LOGIN_PATH);
   }
   if (requiresAuthForDirectLanding(path)) {
     return hubWithPostLogin(location.origin, pathAndSearchFromLocation(location));
   }
-  return location.href || `${location.origin}/`;
+  return location.href || hubWithPostLogin(location.origin, DEFAULT_POST_LOGIN_PATH);
 }
 
 /** ログインリンク / authGuard リダイレクト用の `return_to` クエリ（ログインページ自身では付けない）。 */

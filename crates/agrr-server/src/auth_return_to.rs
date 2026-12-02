@@ -74,6 +74,12 @@ pub fn spa_login_redirect_url(return_to: Option<&str>, error: Option<&str>) -> S
     }
 }
 
+/// OAuth 成功後のデフォルト着地（認証必須の `/plans` → `/?_post_login=/plans`）。
+pub fn default_post_login_redirect() -> String {
+    let base = default_frontend_home().trim_end_matches('/').to_string();
+    normalize_oauth_return_to(&format!("{base}/plans"))
+}
+
 /// First `FRONTEND_URL` entry + `/` — avoid redirecting to nginx `location /` (404) on :3000.
 pub fn default_frontend_home() -> String {
     let frontend_urls = std::env::var("FRONTEND_URL")
@@ -377,6 +383,17 @@ mod tests {
             out,
             "https://agrr.net/?_post_login=%2Fplans%3Ftab%3D1"
         );
+    }
+
+    #[test]
+    fn default_post_login_redirect_routes_through_post_login_hub() {
+        let _guard = env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+        assert_eq!(
+            default_post_login_redirect(),
+            "http://127.0.0.1:4200/?_post_login=%2Fplans"
+        );
+        std::env::remove_var("FRONTEND_URL");
     }
 
     #[test]

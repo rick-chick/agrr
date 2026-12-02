@@ -5,7 +5,7 @@
 use crate::security_audit_log::log_login_success;
 use crate::security_audit_log::log_logout;
 use crate::auth_return_to::{
-    allowed_return_to, append_oauth_conversion_query, default_frontend_home,
+    allowed_return_to, append_oauth_conversion_query, default_post_login_redirect,
     login_error,
     normalize_oauth_return_to,
     google_oauth_configured, oauth_csrf_state_matches, spa_login_redirect_url,
@@ -57,7 +57,7 @@ async fn start_google_oauth(
 ) -> Result<Response, StatusCode> {
     if !google_oauth_configured(&state.google_client_id, &state.google_client_secret) {
         tracing::warn!("Google OAuth not configured — redirecting to SPA login");
-        return Ok(Redirect::temporary(&spa_login_redirect_url(
+        return Ok(Redirect::to(&spa_login_redirect_url(
             query.return_to.as_deref(),
             Some(login_error::OAUTH_NOT_CONFIGURED),
         ))
@@ -77,7 +77,7 @@ async fn start_google_oauth(
     let client = google_oauth_client(&state)?;
     let (auth_url, csrf_secret) = build_google_authorize_url(&client);
     let jar = jar_with_oauth_csrf(jar, &csrf_secret);
-    Ok((jar, Redirect::temporary(auth_url.as_str())).into_response())
+    Ok((jar, Redirect::to(auth_url.as_str())).into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,7 +193,7 @@ async fn google_callback(
         .filter(|u| allowed_return_to(u))
         .map(|u| normalize_oauth_return_to(&u))
         .map(|u| append_oauth_conversion_query(&u))
-        .unwrap_or_else(default_frontend_home);
+        .unwrap_or_else(|| append_oauth_conversion_query(&default_post_login_redirect()));
 
     let jar = jar
         .add(cookie)
@@ -219,7 +219,7 @@ async fn logout(State(state): State<AppState>, jar: CookieJar) -> impl IntoRespo
         }
     }
     let jar = jar.remove(Cookie::from("session_id"));
-    (jar, Redirect::temporary(&spa_login_redirect_url(None, None)))
+    (jar, Redirect::to(&spa_login_redirect_url(None, None)))
 }
 
 fn jar_with_oauth_csrf(jar: CookieJar, csrf_secret: &str) -> CookieJar {
@@ -304,5 +304,55 @@ mod tests {
         let info = extract_google_oauth_user_info(&userinfo);
         assert_eq!(info.google_id, "google-subject-123");
         assert_eq!(info.email, "user@example.com");
+    }
+
+    #[test]
+    fn post_google_oauth2_returns_see_other_when_oauth_not_configured() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let state = test_app_state(test_pool_with_plan(1).pool);
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/google_oauth2")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::SEE_OTHER, response.status());
+    }
+
+    #[test]
+    fn post_logout_returns_see_other() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let state = test_app_state(test_pool_with_plan(1).pool);
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/logout")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::SEE_OTHER, response.status());
     }
 }
