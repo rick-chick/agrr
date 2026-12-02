@@ -131,6 +131,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parse_limit_config_supports_day_and_second_suffixes() {
+        assert_eq!(
+            parse_limit_config("2/day"),
+            ContactMessageRateLimitConfig {
+                limit: 2,
+                period_secs: 86_400,
+            }
+        );
+        assert_eq!(
+            parse_limit_config("20/sec"),
+            ContactMessageRateLimitConfig {
+                limit: 20,
+                period_secs: 1,
+            }
+        );
+    }
+
+    #[test]
     fn parse_limit_config_supports_per_minute_and_plain_number() {
         assert_eq!(
             parse_limit_config("10/min"),
@@ -161,5 +179,34 @@ mod tests {
             RateLimitTrackResult::RateLimited
         );
         assert_eq!(limiter.track_ip("203.0.113.2"), RateLimitTrackResult::Ok);
+    }
+
+    #[test]
+    fn parse_limit_config_maps_hour_suffix_and_falls_back_on_garbage() {
+        assert_eq!(
+            parse_limit_config("3/hour"),
+            ContactMessageRateLimitConfig {
+                limit: 3,
+                period_secs: 3_600,
+            }
+        );
+        assert_eq!(
+            parse_limit_config("not-a-limit"),
+            ContactMessageRateLimitConfig {
+                limit: 10,
+                period_secs: 60,
+            }
+        );
+    }
+
+    #[test]
+    fn track_ip_skips_limiting_when_limit_is_zero() {
+        let limiter = ContactMessageRateLimiter::new(ContactMessageRateLimitConfig {
+            limit: 0,
+            period_secs: 60,
+        });
+        for _ in 0..5 {
+            assert_eq!(limiter.track_ip("203.0.113.9"), RateLimitTrackResult::Ok);
+        }
     }
 }

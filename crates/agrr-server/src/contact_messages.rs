@@ -203,4 +203,27 @@ mod tests {
             Some("198.51.100.7")
         );
     }
+
+    #[test]
+    fn remote_ip_skips_blank_x_forwarded_for_and_uses_x_real_ip() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "  ,  ".parse().unwrap());
+        headers.insert("x-real-ip", "198.51.100.8".parse().unwrap());
+        assert_eq!(
+            remote_ip_from_headers(&headers).as_deref(),
+            Some("198.51.100.8")
+        );
+    }
+
+    #[test]
+    fn remote_ip_returns_none_without_forwarding_headers() {
+        assert!(remote_ip_from_headers(&HeaderMap::new()).is_none());
+    }
+
+    #[test]
+    fn remote_ip_ignores_whitespace_only_x_real_ip() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", "   ".parse().unwrap());
+        assert!(remote_ip_from_headers(&headers).is_none());
+    }
 }

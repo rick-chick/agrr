@@ -73,6 +73,13 @@ mod tests {
     }
 
     #[test]
+    fn extend_failure_ignores_non_object_extra() {
+        let base = single_failure("base");
+        let body = extend_failure(base.clone(), json!("not-an-object"));
+        assert_eq!(body, base);
+    }
+
+    #[test]
     fn extend_failure_merges_extra_fields() {
         let base = single_failure("weather_data_not_ready");
         let body = extend_failure(
@@ -85,5 +92,15 @@ mod tests {
         assert_eq!("weather_data_not_ready", body["errors"][0].as_str().unwrap());
         assert_eq!("fetching", body["weather_data_status"].as_str().unwrap());
         assert_eq!(42, body["weather_data_progress"].as_i64().unwrap());
+    }
+
+    #[test]
+    fn extend_failure_treats_non_object_base_as_empty_map() {
+        let body = extend_failure(
+            json!("not-an-object-base"),
+            json!({ "weather_data_status": "ready" }),
+        );
+        assert_eq!("ready", body["weather_data_status"].as_str().unwrap());
+        assert!(body.get("errors").is_none());
     }
 }

@@ -239,4 +239,71 @@ mod tests {
             .expect_err("third write should be limited");
         assert!(retry >= 1);
     }
+
+    #[test]
+    fn classify_ignores_non_masters_paths() {
+        assert_eq!(
+            classify_masters_request(&Method::GET, "/api/v1/plans", None),
+            None
+        );
+    }
+
+    #[test]
+    fn classify_treats_head_as_read_and_setup_proposal_without_mode_as_write() {
+        assert_eq!(
+            classify_masters_request(&Method::HEAD, "/api/v1/masters/crops", None),
+            Some(MastersRateLimitTier::Read)
+        );
+        assert_eq!(
+            classify_masters_request(
+                &Method::POST,
+                "/api/v1/masters/crops/1/setup_proposal",
+                None
+            ),
+            Some(MastersRateLimitTier::Write)
+        );
+    }
+
+    #[test]
+    fn dry_run_limit_returns_retry_after() {
+        let limiter = MastersRateLimiter::new(MastersRateLimitConfig {
+            read_per_min: 10,
+            dry_run_per_min: 2,
+            write_per_min: 10,
+            apply_per_min: 10,
+        });
+        assert!(limiter.check(5, MastersRateLimitTier::DryRun).is_ok());
+        assert!(limiter.check(5, MastersRateLimitTier::DryRun).is_ok());
+        let retry = limiter
+            .check(5, MastersRateLimitTier::DryRun)
+            .expect_err("third dry_run should be limited");
+        assert!(retry >= 1);
+    }
+
+    #[test]
+    fn classify_returns_none_for_non_http_methods_on_masters_paths() {
+        assert_eq!(
+            classify_masters_request(&Method::OPTIONS, "/api/v1/masters/crops", None),
+            None
+        );
+    }
+
+    #[test]
+    fn read_and_apply_limits_use_separate_buckets_per_user() {
+        let limiter = MastersRateLimiter::new(MastersRateLimitConfig {
+            read_per_min: 1,
+            dry_run_per_min: 10,
+            write_per_min: 10,
+            apply_per_min: 1,
+        });
+        assert!(limiter.check(99, MastersRateLimitTier::Read).is_ok());
+        assert!(
+            limiter.check(99, MastersRateLimitTier::Read).is_err(),
+            "read bucket exhausted"
+        );
+        assert!(
+            limiter.check(99, MastersRateLimitTier::Apply).is_ok(),
+            "apply tier uses a different bucket"
+        );
+    }
 }

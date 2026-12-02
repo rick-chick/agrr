@@ -206,4 +206,67 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn extract_api_key_reads_bearer_authorization_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            "Bearer   my-api-key  ".parse().expect("authorization"),
+        );
+        assert_eq!(
+            extract_api_key(&headers, None).as_deref(),
+            Some("my-api-key")
+        );
+    }
+
+    #[test]
+    fn extract_api_key_reads_x_api_key_when_bearer_absent() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", "  secret-key  ".parse().expect("x-api-key"));
+        assert_eq!(
+            extract_api_key(&headers, None).as_deref(),
+            Some("secret-key")
+        );
+    }
+
+    #[test]
+    fn extract_api_key_prefers_bearer_over_x_api_key() {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer bearer-key".parse().unwrap());
+        headers.insert("x-api-key", "header-key".parse().unwrap());
+        assert_eq!(
+            extract_api_key(&headers, None).as_deref(),
+            Some("bearer-key")
+        );
+    }
+
+    #[test]
+    fn extract_api_key_ignores_empty_bearer_and_blank_x_api_key() {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer   ".parse().unwrap());
+        assert!(extract_api_key(&headers, None).is_none());
+
+        headers.insert("x-api-key", "   ".parse().unwrap());
+        assert!(extract_api_key(&headers, None).is_none());
+    }
+
+    #[test]
+    fn enforce_api_key_scopes_allows_unclassified_masters_http_methods() {
+        let principal = SessionPrincipal {
+            id: 1,
+            email: String::new(),
+            name: String::new(),
+            admin: false,
+            anonymous: false,
+            api_key_scopes: Some(vec!["masters:read".into()]),
+        };
+        assert!(enforce_api_key_scopes(
+            &principal,
+            &Method::OPTIONS,
+            "/api/v1/masters/crops",
+            None,
+        )
+        .is_ok());
+    }
 }
