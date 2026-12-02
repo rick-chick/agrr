@@ -307,6 +307,14 @@ mod tests {
     }
 
     #[test]
+    fn extract_google_oauth_user_info_defaults_missing_fields_to_empty() {
+        let userinfo = serde_json::json!({ "verified_email": true });
+        let info = extract_google_oauth_user_info(&userinfo);
+        assert_eq!(info.google_id, "");
+        assert_eq!(info.email, "");
+    }
+
+    #[test]
     fn post_google_oauth2_returns_see_other_when_oauth_not_configured() {
         use crate::test_support::{test_app_state, test_pool_with_plan};
         use axum::body::Body;
@@ -329,6 +337,109 @@ mod tests {
         });
 
         assert_eq!(StatusCode::SEE_OTHER, response.status());
+    }
+
+    #[test]
+    fn post_google_oauth2_redirects_to_google_when_configured() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use std::sync::Arc;
+        use tower::util::ServiceExt;
+
+        let _guard = crate::auth_return_to::oauth_env_test_lock::env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+
+        let mut state = test_app_state(test_pool_with_plan(1).pool);
+        state.google_client_id = Arc::new("integration-test-client-id".into());
+        state.google_client_secret = Arc::new("integration-test-client-secret".into());
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let return_to: String = url::form_urlencoded::byte_serialize(b"http://127.0.0.1:4200/plans").collect();
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/auth/google_oauth2?return_to={return_to}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::SEE_OTHER, response.status());
+        let location = response
+            .headers()
+            .get(axum::http::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            location.starts_with("https://accounts.google.com/o/oauth2"),
+            "location: {location}"
+        );
+        let set_cookie = response
+            .headers()
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            set_cookie.contains("oauth_return_to="),
+            "expected return_to cookie, cookies: {set_cookie}"
+        );
+        assert!(
+            set_cookie.contains("oauth_csrf_state="),
+            "expected csrf cookie, cookies: {set_cookie}"
+        );
+
+        std::env::remove_var("FRONTEND_URL");
+    }
+
+    #[test]
+    fn post_google_oauth2_omits_return_to_cookie_when_disallowed() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use std::sync::Arc;
+        use tower::util::ServiceExt;
+
+        let mut state = test_app_state(test_pool_with_plan(1).pool);
+        state.google_client_id = Arc::new("integration-test-client-id".into());
+        state.google_client_secret = Arc::new("integration-test-client-secret".into());
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let return_to: String =
+            url::form_urlencoded::byte_serialize(b"https://evil.example/phish").collect();
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/auth/google_oauth2?return_to={return_to}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::SEE_OTHER, response.status());
+        let set_cookie = response
+            .headers()
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !set_cookie.contains("oauth_return_to="),
+            "disallowed return_to must not be stored: {set_cookie}"
+        );
+        assert!(
+            set_cookie.contains("oauth_csrf_state="),
+            "csrf cookie still required: {set_cookie}"
+        );
     }
 
     #[test]
