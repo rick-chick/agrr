@@ -15,6 +15,7 @@ import { PublicPlanStore } from '../../services/public-plans/public-plan-store.s
 import { SavePublicPlanUseCase } from '../../usecase/public-plans/save-public-plan.usecase';
 import { SAVE_PUBLIC_PLAN_OUTPUT_PORT } from '../../usecase/public-plans/save-public-plan.output-port';
 import { BACKEND_WARMUP_I18N } from '../../core/backend-warmup/backend-warmup';
+import { clearPendingPublicPlanSave } from '../../services/public-plans/pending-public-plan-save';
 
 describe('PlanListComponent', () => {
   let component: PlanListComponent;
@@ -59,6 +60,7 @@ describe('PlanListComponent', () => {
     presenter = { setView: vi.fn() };
     cdr = { markForCheck: vi.fn() };
     publicPlanStore = { state: { planId: null }, reset: vi.fn() };
+    clearPendingPublicPlanSave();
 
     await TestBed.configureTestingModule({
       imports: [PlanListComponent, TranslateModule.forRoot()],
@@ -112,6 +114,11 @@ describe('PlanListComponent', () => {
     translateService.use('en');
 
     Object.defineProperty(component, 'cdr', { value: cdr });
+  });
+
+  afterEach(() => {
+    clearPendingPublicPlanSave();
+    publicPlanStore.state.planId = null;
   });
 
   const planWithGap = (
