@@ -9,6 +9,8 @@ import { SavePublicPlanOutputPort, SAVE_PUBLIC_PLAN_OUTPUT_PORT } from './save-p
 import { PUBLIC_PLAN_GATEWAY, PublicPlanGateway } from './public-plan-gateway';
 import { SavePublicPlanInputDto } from './save-public-plan.dtos';
 import { SavePublicPlanResponse } from './public-plan-gateway';
+import { markPlanPostSaveOnboardingPending } from '../../domain/plans/plan-post-save-onboarding';
+import { clearPendingPublicPlanSave } from '../../services/public-plans/pending-public-plan-save';
 
 @Injectable()
 export class SavePublicPlanUseCase implements SavePublicPlanInputPort {
@@ -25,10 +27,15 @@ export class SavePublicPlanUseCase implements SavePublicPlanInputPort {
           const message = response.plan_reused
             ? this.translate.instant('plans.errors.plan_already_exists_annual')
             : this.translate.instant('public_plans.save.success');
+          if (response.cultivation_plan_id) {
+            markPlanPostSaveOnboardingPending(response.cultivation_plan_id);
+          }
+          clearPendingPublicPlanSave();
           this.outputPort.present({
             message,
             cultivation_plan_id: response.cultivation_plan_id,
-            plan_reused: response.plan_reused === true
+            plan_reused: response.plan_reused === true,
+            resolvedHandoffPlanId: null
           });
           return;
         }

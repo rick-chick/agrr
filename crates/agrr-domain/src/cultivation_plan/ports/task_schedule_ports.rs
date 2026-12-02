@@ -37,6 +37,14 @@ pub trait TaskScheduleTimelineOutputPort {
     fn on_failure(&mut self, error: Error);
 }
 
+pub trait PublicPlanTaskSchedulePreviewOutputPort {
+    fn on_success(
+        &mut self,
+        dto: crate::cultivation_plan::dtos::PublicPlanTaskSchedulePreview,
+    );
+    fn on_not_found(&mut self);
+}
+
 pub trait TaskScheduleItemMutationOutputPort {
     fn on_created(&mut self, item_payload: Value);
     fn on_success(&mut self, item_payload: Value);

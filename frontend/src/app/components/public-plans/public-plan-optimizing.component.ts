@@ -9,7 +9,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { Channel } from 'actioncable';
+import { take } from 'rxjs';
 import { PublicPlanOptimizingView, PublicPlanOptimizingViewState } from './public-plan-optimizing.view';
 import { SubscribePublicPlanOptimizationUseCase } from '../../usecase/public-plans/subscribe-public-plan-optimization.usecase';
 import {
@@ -22,18 +22,29 @@ import { PublicPlanContextHeaderComponent } from './public-plan-context-header.c
 import { MasterContextCrumb } from '../masters/master-context-header/master-context-crumb';
 import { RecoveryAction } from '../../services/ux-analytics.events';
 import { UxAnalyticsService } from '../../services/ux-analytics.service';
+import { AuthService } from '../../services/auth.service';
+import { PreparePublicPlanAutoSavePendingUseCase } from '../../usecase/public-plans/prepare-public-plan-auto-save-pending.usecase';
+import { SyncPublicPlanAutoSavePendingUseCase } from '../../usecase/public-plans/sync-public-plan-auto-save-pending.usecase';
+import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
 
 const initialControl: PublicPlanOptimizingViewState = {
   status: 'pending',
   progress: 0,
   phaseMessage: '',
-  failureHint: undefined
+  failureHint: undefined,
+  pendingAutoSaveActive: false
 };
 
 @Component({
   selector: 'app-public-plan-optimizing',
   standalone: true,
-  imports: [CommonModule, RouterLink, TranslateModule, PublicPlanContextHeaderComponent],
+  imports: [
+    CommonModule,
+    RouterLink,
+    TranslateModule,
+    PublicPlanContextHeaderComponent,
+    SignInContextModalHostComponent
+  ],
   providers: [...PUBLIC_PLAN_OPTIMIZING_PROVIDERS],
   template: `
     <div class="page-main public-plans-wrapper pb-0">
@@ -87,9 +98,34 @@ const initialControl: PublicPlanOptimizingViewState = {
           </div>
         }
 
+        @if (control.status !== 'failed' && (!auth.user() || control.pendingAutoSaveActive)) {
+          <div class="public-plan-optimizing__auto-save-card" role="region">
+            @if (control.pendingAutoSaveActive) {
+              <p class="public-plan-optimizing__auto-save-status" role="status">
+                {{ 'public_plans.optimizing.auto_save.status_active' | translate }}
+              </p>
+            } @else {
+              <p>{{ 'public_plans.optimizing.auto_save.lead' | translate }}</p>
+              <button
+                type="button"
+                class="btn btn-primary"
+                (click)="openAutoSaveSignIn(autoSaveSignInModal)"
+              >
+                {{ 'public_plans.optimizing.auto_save.cta' | translate }}
+              </button>
+            }
+          </div>
+        }
+
         <div class="spacer-for-fixed-bar" [class.spacer-for-fixed-bar--hidden]="control.status === 'failed'"></div>
       </div>
     </div>
+
+    <app-sign-in-context-modal-host
+      #autoSaveSignInModal
+      [showAutoSaveNotice]="true"
+      (closed)="onAutoSaveSignInModalClosed()"
+    />
 
     @if (control.status !== 'failed') {
     <div class="fixed-progress-bar">
@@ -125,15 +161,17 @@ export class PublicPlanOptimizingComponent implements PublicPlanOptimizingView, 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly useCase = inject(SubscribePublicPlanOptimizationUseCase);
+  private readonly prepareAutoSavePendingUseCase = inject(PreparePublicPlanAutoSavePendingUseCase);
+  private readonly syncAutoSavePendingUseCase = inject(SyncPublicPlanAutoSavePendingUseCase);
   private readonly presenter = inject(PublicPlanOptimizingPresenter);
   private readonly publicPlanStore = inject(PublicPlanStore);
   private readonly translate = inject(TranslateService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly ngZone = inject(NgZone);
   private readonly uxAnalytics = inject(UxAnalyticsService);
+  protected readonly auth = inject(AuthService);
 
   elapsedTime = 0;
-  private channel: Channel | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   get elapsedMinutes(): number {
@@ -193,17 +231,42 @@ export class PublicPlanOptimizingComponent implements PublicPlanOptimizingView, 
     const pid = this.resolvePlanIdFromNavigation();
     this.resolvedPlanId = pid;
     if (!pid) {
-      this.control = { ...this.control, status: 'invalid_plan_id', progress: 0, phaseMessage: '' };
+      this.control = {
+        ...this.control,
+        status: 'invalid_plan_id',
+        progress: 0,
+        phaseMessage: '',
+        pendingAutoSaveActive: false
+      };
       void this.router.navigate(['/public-plans/new']);
       return;
     }
     this.cdr.markForCheck();
     this.startTimer();
-    this.useCase.execute({
-      planId: pid,
-      onSubscribed: (ch) => {
-        this.channel = ch;
-      }
+    this.useCase.execute({ planId: pid });
+    this.syncAutoSavePendingState();
+    this.auth.loadCurrentUser().pipe(take(1)).subscribe(() => this.syncAutoSavePendingState());
+  }
+
+  openAutoSaveSignIn(autoSaveSignInModal: SignInContextModalHostComponent): void {
+    const result = this.prepareAutoSavePendingUseCase.execute(this.planId);
+    if (!result.ok) {
+      return;
+    }
+    autoSaveSignInModal.openWithCopy({
+      titleKey: 'public_plans.optimizing.auto_save.modal_title',
+      descriptionKey: 'public_plans.optimizing.auto_save.modal_description'
+    });
+  }
+
+  onAutoSaveSignInModalClosed(): void {
+    this.syncAutoSavePendingState();
+  }
+
+  private syncAutoSavePendingState(): void {
+    this.syncAutoSavePendingUseCase.execute({
+      planId: this.planId,
+      isLoggedIn: this.auth.user() != null
     });
   }
 
@@ -248,19 +311,18 @@ export class PublicPlanOptimizingComponent implements PublicPlanOptimizingView, 
     if (!pid) {
       return;
     }
-    this.channel?.unsubscribe();
-    this.channel = null;
-    this.control = { status: 'pending', progress: 0, phaseMessage: '', failureHint: undefined };
-    this.useCase.execute({
-      planId: pid,
-      onSubscribed: (ch) => {
-        this.channel = ch;
-      }
-    });
+    this.control = {
+      status: 'pending',
+      progress: 0,
+      phaseMessage: '',
+      failureHint: undefined,
+      pendingAutoSaveActive: this.control.pendingAutoSaveActive
+    };
+    this.useCase.execute({ planId: pid });
   }
 
   ngOnDestroy(): void {
-    this.channel?.unsubscribe();
+    this.useCase.unsubscribe();
     this.stopTimer();
   }
 

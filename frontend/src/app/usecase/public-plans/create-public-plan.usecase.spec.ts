@@ -27,6 +27,7 @@ describe('CreatePublicPlanUseCase', () => {
       getFarms: () => of([]),
       getCrops: () => of([]),
       createPlan: () => of({ plan_id: 99 }),
+      getTaskSchedulePreview: () => of({ items: [], total_count: 0, remaining_count: 0, task_schedule_sync_state: 'ready' }),
       savePlan: () => of({} as any)
     };
     const setPlanIdSpy = vi.fn();
@@ -53,6 +54,7 @@ describe('CreatePublicPlanUseCase', () => {
     const gateway: PublicPlanGateway = {
       getFarms: () => of([]),
       getCrops: () => of([]),
+      getTaskSchedulePreview: () => of({ items: [], total_count: 0, remaining_count: 0, task_schedule_sync_state: 'ready' }),
       createPlan: () =>
         throwError(
           () =>

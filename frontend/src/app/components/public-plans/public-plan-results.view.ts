@@ -3,6 +3,13 @@ import { PendingErrorFlashRequest } from '../../core/view-effects/pending-error-
 import { PendingSuccessFlashRequest } from '../../core/view-effects/pending-success-flash-view.effects';
 import { PendingNavigationRequest } from '../../core/view-effects/pending-navigation-view.effects';
 
+export type SignInModalViewState = {
+  open: boolean;
+  contextTitle: string;
+  contextDescription: string;
+  returnToUrl: string;
+};
+
 export type PublicPlanResultsViewState = {
   loading: boolean;
   error: string | null;
@@ -12,6 +19,7 @@ export type PublicPlanResultsViewState = {
   pendingErrorFlash: PendingErrorFlashRequest | null;
   pendingSuccessFlash: PendingSuccessFlashRequest | null;
   pendingNavigation: PendingNavigationRequest | null;
+  signInModal: SignInModalViewState;
 };
 
 export interface PublicPlanResultsView {

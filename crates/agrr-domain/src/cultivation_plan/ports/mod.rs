@@ -43,7 +43,8 @@ pub use task_schedule_ports::{
     PlanVsActualSummaryOutputPort, WeatherRescheduleProposalPreviewOutputPort,
     WeatherRescheduleProposalsListOutputPort,
     PrivatePlanInitializeFromSelectionOutputPort, RegenerateTaskScheduleOutputPort,
-    TaskScheduleItemMutationOutputPort, TaskScheduleTimelineOutputPort,
+    PublicPlanTaskSchedulePreviewOutputPort, TaskScheduleItemMutationOutputPort,
+    TaskScheduleTimelineOutputPort,
     UserAgriculturalTaskMappingPort,
 };
 pub use plan_variance_learning_reoptimize_enqueue_port::PlanVarianceLearningReoptimizeEnqueuePort;

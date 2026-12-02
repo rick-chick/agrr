@@ -17,4 +17,5 @@ export interface GanttChartView {
   engagePlanMutationStaleLock(planId: number): void;
   clearPlanMutationStaleLock(): void;
   setFieldFormLoading(loading: boolean): void;
+  notifyPlanMutated(): void;
 }

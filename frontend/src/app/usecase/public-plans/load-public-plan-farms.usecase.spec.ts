@@ -18,6 +18,7 @@ describe('LoadPublicPlanFarmsUseCase', () => {
       getFarms: vi.fn(),
       getCrops: vi.fn(),
       createPlan: vi.fn(),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn()
     };
     useCase = new LoadPublicPlanFarmsUseCase(outputPort, gateway);

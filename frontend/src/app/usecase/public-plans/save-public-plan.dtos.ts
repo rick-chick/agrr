@@ -6,4 +6,5 @@ export interface SavePublicPlanSuccessDto {
   message: string;
   cultivation_plan_id?: number;
   plan_reused: boolean;
+  resolvedHandoffPlanId: number | null;
 }

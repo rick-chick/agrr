@@ -30,7 +30,7 @@ import { Farm } from '../../domain/farms/farm';
 import { displayEntryScheduleFarmName } from './entry-schedule-farm-display';
 import { BackendWarmupLoadingComponent } from '../shared/backend-warmup-loading/backend-warmup-loading.component';
 import { formatIsoDateTimeForDisplay } from '../../core/format-display-date';
-import { loginReturnQueryForLocation } from '../../core/auth/login-auth-urls';
+import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
 
 const initialControl: EntryScheduleDetailViewState = {
   loading: true,
@@ -43,7 +43,14 @@ const initialControl: EntryScheduleDetailViewState = {
 @Component({
   selector: 'app-entry-schedule-detail',
   standalone: true,
-  imports: [CommonModule, TranslateModule, MasterContextHeaderComponent, RouterLink, BackendWarmupLoadingComponent],
+  imports: [
+    CommonModule,
+    TranslateModule,
+    MasterContextHeaderComponent,
+    RouterLink,
+    BackendWarmupLoadingComponent,
+    SignInContextModalHostComponent
+  ],
   providers: [...ENTRY_SCHEDULE_DETAIL_PROVIDERS],
   template: `
     <div class="page-main public-plans-wrapper">
@@ -259,13 +266,13 @@ const initialControl: EntryScheduleDetailViewState = {
                   <p class="es-detail-signin-callout__lead">
                     {{ 'entrySchedule.signinCallout.lead' | translate }}
                   </p>
-                  <a
-                    class="btn btn-secondary es-detail-signin-link"
-                    routerLink="/login"
-                    [queryParams]="loginReturnQuery"
+                  <button
+                    type="button"
+                    class="btn btn-primary es-detail-signin-link"
+                    (click)="openSignInModal(signInModalHost)"
                   >
                     {{ 'entrySchedule.signinCallout.cta' | translate }}
-                  </a>
+                  </button>
                 </div>
               }
             </section>
@@ -273,6 +280,7 @@ const initialControl: EntryScheduleDetailViewState = {
         }
       </div>
     </div>
+    <app-sign-in-context-modal-host #signInModalHost (closed)="signInModalHost.close()" />
   `,
   styleUrls: ['../public-plans/public-plan.component.css', './entry-schedule-visual.css'],
   styles: [
@@ -316,11 +324,11 @@ const initialControl: EntryScheduleDetailViewState = {
         margin-top: var(--space-2);
       }
       .es-detail-signin-callout {
-        margin-top: var(--space-3);
-        padding: var(--space-3) var(--space-4);
+        margin-top: var(--space-4);
+        padding: var(--space-4);
         background: var(--color-surface-alt);
         border-radius: var(--radius-lg);
-        border: 1px solid var(--color-border-subtle);
+        border: 1px solid var(--color-primary-border-soft);
       }
       .es-detail-signin-callout__lead {
         margin: 0 0 var(--space-2);
@@ -471,14 +479,12 @@ export class EntryScheduleDetailComponent implements EntryScheduleDetailView, On
     return this.auth.user() != null;
   }
 
-  get loginReturnQuery(): { return_to?: string } {
-    if (typeof window === 'undefined') {
-      return {};
-    }
-    return loginReturnQueryForLocation({
-      href: window.location.href || `${window.location.origin}/`,
-      pathname: window.location.pathname ?? '',
-      origin: window.location.origin
+  openSignInModal(signInModalHost: SignInContextModalHostComponent): void {
+    const cropName = this.control.data?.crop.name ?? '';
+    signInModalHost.openWithCopy({
+      titleKey: 'entrySchedule.signinCallout.modal_title',
+      descriptionKey: 'entrySchedule.signinCallout.modal_description',
+      titleParams: { cropName }
     });
   }
 

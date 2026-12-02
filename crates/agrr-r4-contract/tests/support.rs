@@ -555,6 +555,125 @@ pub fn seed_work_record_plan(user_id: i64) -> WorkRecordPlanSeed {
     }
 }
 
+pub struct PublicPlanTaskSchedulePreviewSeed {
+    pub plan_id: i64,
+    pub crop_name: String,
+}
+
+/// Public plan with four scheduled items for task schedule preview contract tests.
+pub fn seed_public_plan_task_schedule_preview(user_id: i64) -> PublicPlanTaskSchedulePreviewSeed {
+    let path =
+        std::env::var("AGRR_SQLITE_PATH").expect("AGRR_SQLITE_PATH must be set for contract seed");
+    let conn = rusqlite::Connection::open(&path).expect("open contract sqlite");
+    let suffix = seed_suffix();
+    let farm_name = format!("Contract Public Preview Farm {suffix}");
+
+    conn.execute(
+        "INSERT INTO farms (user_id, name, latitude, longitude, created_at, updated_at, is_reference)
+         VALUES (?1, ?2, 35.0, 139.0, datetime('now'), datetime('now'), 0)",
+        params![user_id, farm_name],
+    )
+    .expect("insert farm");
+    let farm_id = conn.last_insert_rowid();
+
+    let crop_name = format!("Contract Preview Crop {suffix}");
+    conn.execute(
+        "INSERT INTO crops (user_id, name, variety, is_reference, created_at, updated_at)
+         VALUES (?1, ?2, 'V1', 0, datetime('now'), datetime('now'))",
+        params![user_id, crop_name],
+    )
+    .expect("insert crop");
+    let crop_id = conn.last_insert_rowid();
+
+    let task_name = format!("除草 {suffix}");
+    conn.execute(
+        "INSERT INTO agricultural_tasks (name, is_reference, user_id, task_type, created_at, updated_at)
+         VALUES (?1, 0, ?2, 'field_work', datetime('now'), datetime('now'))",
+        params![task_name, user_id],
+    )
+    .expect("insert agricultural_task");
+    let agricultural_task_id = conn.last_insert_rowid();
+
+    let plan_name = format!("Contract Public Preview Plan {suffix}");
+    conn.execute(
+        "INSERT INTO cultivation_plans (
+           farm_id, user_id, total_area, plan_type, plan_year, plan_name,
+           planning_start_date, planning_end_date, status, created_at, updated_at
+         ) VALUES (
+           ?1, ?2, 50.0, 'public', 2026, ?3,
+           '2026-01-01', '2026-12-31', 'completed', datetime('now'), datetime('now')
+         )",
+        params![farm_id, user_id, plan_name],
+    )
+    .expect("insert cultivation_plan");
+    let plan_id = conn.last_insert_rowid();
+    conn.execute(
+        "UPDATE cultivation_plans SET task_schedule_sync_state = 'ready' WHERE id = ?1",
+        params![plan_id],
+    )
+    .expect("set sync state");
+
+    conn.execute(
+        "INSERT INTO cultivation_plan_fields (cultivation_plan_id, name, area, created_at, updated_at)
+         VALUES (?1, 'F1', 50.0, datetime('now'), datetime('now'))",
+        params![plan_id],
+    )
+    .expect("insert plan field");
+    let plan_field_id = conn.last_insert_rowid();
+
+    conn.execute(
+        "INSERT INTO cultivation_plan_crops (cultivation_plan_id, crop_id, name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, datetime('now'), datetime('now'))",
+        params![plan_id, crop_id, crop_name],
+    )
+    .expect("insert plan crop");
+    let plan_crop_id = conn.last_insert_rowid();
+
+    conn.execute(
+        "INSERT INTO field_cultivations (
+           cultivation_plan_id, cultivation_plan_field_id, cultivation_plan_crop_id,
+           area, status, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, 50.0, 'completed', datetime('now'), datetime('now'))",
+        params![plan_id, plan_field_id, plan_crop_id],
+    )
+    .expect("insert field_cultivation");
+    let field_cultivation_id = conn.last_insert_rowid();
+
+    conn.execute(
+        "INSERT INTO task_schedules (
+           cultivation_plan_id, field_cultivation_id, category, status, source,
+           generated_at, created_at, updated_at
+         ) VALUES (?1, ?2, 'general', 'active', 'agrr', datetime('now'), datetime('now'), datetime('now'))",
+        params![plan_id, field_cultivation_id],
+    )
+    .expect("insert task_schedule");
+    let task_schedule_id = conn.last_insert_rowid();
+
+    for (name, scheduled_date) in [
+        ("作業1", "2026-06-01"),
+        ("作業2", "2026-06-02"),
+        ("作業3", "2026-06-05"),
+        ("作業4", "2026-06-10"),
+    ] {
+        conn.execute(
+            "INSERT INTO task_schedule_items (
+               task_schedule_id, task_type, name, source, stage_name, stage_order,
+               scheduled_date, agricultural_task_id, status, created_at, updated_at
+             ) VALUES (
+               ?1, 'field_work', ?2, 'agrr', '初期', 1,
+               ?3, ?4, 'planned', datetime('now'), datetime('now')
+             )",
+            params![task_schedule_id, name, scheduled_date, agricultural_task_id],
+        )
+        .expect("insert task_schedule_item");
+    }
+
+    PublicPlanTaskSchedulePreviewSeed {
+        plan_id,
+        crop_name,
+    }
+}
+
 /// Inserts a user-owned fertilize row for contract tests.
 pub fn insert_contract_fertilize(user_id: i64, name: &str) -> i64 {
     let path =

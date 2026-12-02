@@ -314,7 +314,8 @@ describe('PlanFieldClimateComponent (template)', () => {
     expect(charts?.classList.contains('plan-field-climate__charts--tab-gdd')).toBe(true);
   });
 
-  it('renders task schedule link when planId and fieldCultivationId are set', async () => {
+  it('renders task schedule link when private planId and fieldCultivationId are set', async () => {
+    component.planType = 'private';
     component.planId = 7;
     component.fieldCultivationId = 42;
     component.control = climateControl(sampleData);
@@ -333,6 +334,18 @@ describe('PlanFieldClimateComponent (template)', () => {
     component.fieldCultivationId = 42;
     component.control = climateControl(sampleData);
     fixture.detectChanges();
+    await flushChartMicrotasks();
+
+    expect(fixture.nativeElement.querySelector('.plan-field-climate__task-schedule-link')).toBeNull();
+  });
+
+  it('does not render task schedule link when planType is public even if planId and fieldCultivationId are set', async () => {
+    component.planType = 'public';
+    component.planId = 7;
+    component.fieldCultivationId = 42;
+    component.control = climateControl(sampleData);
+    fixture.detectChanges();
+    await fixture.whenStable();
     await flushChartMicrotasks();
 
     expect(fixture.nativeElement.querySelector('.plan-field-climate__task-schedule-link')).toBeNull();

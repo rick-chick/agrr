@@ -33,7 +33,8 @@ describe('PlanListPresenter', () => {
           pendingErrorFlash: null,
           pendingSuccessFlash: null,
           pendingNavigation: null,
-          savingPublicPlan: false
+          savingPublicPlan: false,
+          resolvedHandoffPlanId: null
         };
       },
       set control(value: PlanListViewState) {
@@ -65,7 +66,7 @@ describe('PlanListPresenter', () => {
           inputGap: { unrecordedCount: 1, actionRequiredCount: 0, structuredUnrecordedCount: 0, amountVarianceCount: 0 }
         }
       ];
-      const dto: PlanListDataDto = { plans };
+      const dto: PlanListDataDto = { plans, resolvedHandoffPlanId: null };
 
       presenter.present(dto);
 
@@ -75,6 +76,17 @@ describe('PlanListPresenter', () => {
       expect(lastControl!.errorIsWarmup).toBe(false);
       expect(lastControl!.warmupMessageKey).toBeNull();
       expect(lastControl!.plans).toEqual(plans);
+    });
+
+    it('sets resolvedHandoffPlanId from PlanListDataDto only', () => {
+      const dto: PlanListDataDto = {
+        plans: [],
+        resolvedHandoffPlanId: 42
+      };
+
+      presenter.present(dto);
+
+      expect(lastControl!.resolvedHandoffPlanId).toBe(42);
     });
 
     it('queues pending error flash and updates view.control on onError(dto)', () => {
@@ -88,7 +100,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
       lastControl = initialControl;
 
@@ -116,7 +129,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
       lastControl = initialControl;
 
@@ -151,7 +165,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
       lastControl = initialControl;
 
@@ -178,12 +193,19 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: true
+        savingPublicPlan: true,
+        resolvedHandoffPlanId: null
       };
 
-      presenter.present({ message: 'Saved', cultivation_plan_id: 42 });
+      presenter.present({
+        message: 'Saved',
+        cultivation_plan_id: 42,
+        plan_reused: false,
+        resolvedHandoffPlanId: null
+      });
 
       expect(lastControl!.savingPublicPlan).toBe(false);
+      expect(lastControl!.resolvedHandoffPlanId).toBeNull();
       expect(lastControl!.pendingSuccessFlash).toEqual({ type: 'success', text: 'Saved' });
       expect(lastControl!.pendingNavigation).toEqual({ commands: ['/plans', 42] });
     });
@@ -217,7 +239,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
 
       const dto: DeletePlanSuccessDto = { deletedPlanId: 1 };
@@ -257,7 +280,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
 
       const undoResponse: DeletionUndoResponse = {
@@ -312,7 +336,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
 
       const dto: DeletePlanSuccessDto = {
@@ -346,7 +371,8 @@ describe('PlanListPresenter', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+          resolvedHandoffPlanId: null
       };
 
       const undoResponse: DeletionUndoResponse = {

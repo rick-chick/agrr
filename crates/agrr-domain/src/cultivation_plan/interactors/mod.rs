@@ -42,6 +42,7 @@ pub(crate) mod weather_reschedule_proposal_preview_interactor;
 pub(crate) mod weather_reschedule_proposals_list_interactor;
 pub(crate) mod regenerate_task_schedule_interactor;
 pub(crate) mod task_schedule_private_plan_access;
+pub(crate) mod public_plan_task_schedule_preview_interactor;
 pub(crate) mod task_schedule_timeline_interactor;
 
 pub use add_crop_interactor::AddCropInteractor;
@@ -95,6 +96,7 @@ pub use weather_reschedule_proposal_preview_interactor::WeatherRescheduleProposa
 pub use weather_reschedule_proposals_list_interactor::WeatherRescheduleProposalsListInteractor;
 pub use regenerate_task_schedule_interactor::RegenerateTaskScheduleInteractor;
 pub use task_schedule_private_plan_access::access_allowed as task_schedule_private_plan_access_allowed;
+pub use public_plan_task_schedule_preview_interactor::PublicPlanTaskSchedulePreviewInteractor;
 pub use task_schedule_timeline_interactor::TaskScheduleTimelineInteractor;
 
 #[cfg(test)]

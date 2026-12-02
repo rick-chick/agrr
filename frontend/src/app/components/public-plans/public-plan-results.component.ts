@@ -1,11 +1,12 @@
-import { Component, OnInit, OnDestroy, inject, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, ChangeDetectorRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { Subscription, take } from 'rxjs';
 import { PublicPlanResultsView, PublicPlanResultsViewState } from './public-plan-results.view';
 import { LoadPublicPlanResultsUseCase } from '../../usecase/public-plans/load-public-plan-results.usecase';
-import { SavePublicPlanUseCase } from '../../usecase/public-plans/save-public-plan.usecase';
+import { InitiatePublicPlanSaveUseCase } from '../../usecase/public-plans/initiate-public-plan-save.usecase';
+import { ResumePendingPublicPlanSaveUseCase } from '../../usecase/public-plans/resume-pending-public-plan-save.usecase';
 import {
   PublicPlanResultsPresenter,
   PUBLIC_PLAN_RESULTS_PROVIDERS
@@ -16,11 +17,8 @@ import { PlanGanttClimateShellComponent } from '../plans/plan-gantt-climate-shel
 import { AuthService } from '../../services/auth.service';
 import { PublicPlanStore } from '../../services/public-plans/public-plan-store.service';
 import { FlashMessageService } from '../../services/flash-message.service';
-import {
-  peekPendingPublicPlanSave,
-  setPendingPublicPlanSave
-} from '../../services/public-plans/pending-public-plan-save';
 import { applyAppLang, mapFarmRegionToAppLang } from '../../core/app-locale';
+import { applyPendingErrorFlashViewEffects } from '../../core/view-effects/pending-error-flash-view.effects';
 import { applyPendingFlashAndNavigationViewEffects } from '../../core/view-effects/pending-success-flash-view.effects';
 import { AppSeoMetaService } from '../../core/seo/app-seo-meta.service';
 import type { CultivationPlanData } from '../../domain/plans/cultivation-plan-data';
@@ -28,6 +26,10 @@ import { PublicPlanContextHeaderComponent } from './public-plan-context-header.c
 import { MasterContextCrumb } from '../masters/master-context-header/master-context-crumb';
 import { PublicPlanPrivateValuePreviewComponent } from './public-plan-private-value-preview.component';
 import { PublicPlanResultsNextStepsComponent } from './public-plan-results-next-steps.component';
+import { PublicPlanTaskSchedulePreviewComponent } from './public-plan-task-schedule-preview.component';
+import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
+import type { SignInModalViewState } from './public-plan-results.view';
+import { PublicPlanGuestPreviewReloadBridgeComponent } from '../shared/public-plan-guest-preview-reload/public-plan-guest-preview-reload-bridge.component';
 import { UxAnalyticsService } from '../../services/ux-analytics.service';
 import {
   RecoveryAction,
@@ -41,7 +43,13 @@ const initialControl: PublicPlanResultsViewState = {
   savedPrivatePlanId: null,
   pendingErrorFlash: null,
   pendingSuccessFlash: null,
-  pendingNavigation: null
+  pendingNavigation: null,
+  signInModal: {
+    open: false,
+    contextTitle: '',
+    contextDescription: '',
+    returnToUrl: ''
+  }
 };
 
 @Component({
@@ -54,7 +62,10 @@ const initialControl: PublicPlanResultsViewState = {
     RouterLink,
     PublicPlanContextHeaderComponent,
     PublicPlanPrivateValuePreviewComponent,
-    PublicPlanResultsNextStepsComponent
+    PublicPlanResultsNextStepsComponent,
+    PublicPlanTaskSchedulePreviewComponent,
+    SignInContextModalHostComponent,
+    PublicPlanGuestPreviewReloadBridgeComponent
   ],
   providers: [
     ...PUBLIC_PLAN_RESULTS_PROVIDERS,
@@ -99,7 +110,12 @@ const initialControl: PublicPlanResultsViewState = {
           </div>
         } @else if (control.data) {
           <div class="public-plan-results__body plan-detail-surface">
-            <app-plan-gantt-climate-shell [data]="control.data" [planType]="planType">
+            <app-plan-gantt-climate-shell
+              [data]="control.data"
+              [planType]="planType"
+              [planId]="resolvePlanId()"
+              (planMutated)="guestPreviewReload.onPlanMutated()"
+            >
               @if (!auth.user()) {
                 <div ganttActionPrefix class="public-plan-results__gantt-prefix">
                   <button
@@ -119,7 +135,24 @@ const initialControl: PublicPlanResultsViewState = {
                 </div>
               }
             </app-plan-gantt-climate-shell>
+
+            @if (!auth.user()) {
+              <app-public-plan-task-schedule-preview
+                [planId]="resolvePlanId()"
+                [reloadToken]="previewReloadToken"
+                (saveRequest)="savePlan()"
+              />
+            }
           </div>
+
+          @if (!auth.user() && guestHasUnsavedEdits) {
+            <div class="public-plan-results__sticky-save" role="status">
+              <p>{{ 'public_plans.results.unsaved_edits_banner.message' | translate }}</p>
+              <button type="button" class="btn btn-primary" (click)="savePlan()">
+                {{ 'public_plans.results.unsaved_edits_banner.cta' | translate }}
+              </button>
+            </div>
+          }
 
           @if (auth.user()) {
             <app-public-plan-results-next-steps
@@ -141,6 +174,17 @@ const initialControl: PublicPlanResultsViewState = {
         }
       </div>
     </div>
+    <app-public-plan-guest-preview-reload-bridge
+      #guestPreviewReload
+      [enabled]="!auth.user()"
+      (reloadTokenChange)="previewReloadToken = $event"
+      (unsavedEditsChange)="guestHasUnsavedEdits = $event"
+    />
+    <app-sign-in-context-modal-host
+      #signInModalHost
+      [showAutoSaveNotice]="true"
+      (closed)="closeSignInModal()"
+    />
   `,
   styleUrls: ['./public-plan-results.component.css', './public-plan.component.css']
 })
@@ -148,7 +192,8 @@ export class PublicPlanResultsComponent implements PublicPlanResultsView, OnInit
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly useCase = inject(LoadPublicPlanResultsUseCase);
-  private readonly saveUseCase = inject(SavePublicPlanUseCase);
+  private readonly initiateSaveUseCase = inject(InitiatePublicPlanSaveUseCase);
+  private readonly resumePendingSaveUseCase = inject(ResumePendingPublicPlanSaveUseCase);
   private readonly presenter = inject(PublicPlanResultsPresenter);
   private readonly publicPlanStore = inject(PublicPlanStore);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -172,18 +217,23 @@ export class PublicPlanResultsComponent implements PublicPlanResultsView, OnInit
     ];
   }
 
-  private pendingSaveTriggered = false;
+  guestHasUnsavedEdits = false;
+  previewReloadToken = 0;
+
+  @ViewChild('signInModalHost') private signInModalHost?: SignInContextModalHostComponent;
 
   private _control: PublicPlanResultsViewState = initialControl;
   get control(): PublicPlanResultsViewState {
     return this._control;
   }
   set control(value: PublicPlanResultsViewState) {
-    this._control = applyPendingFlashAndNavigationViewEffects(value, {
-      flash: this.flashMessage,
-      router: this.router
-    });
+    const prevSignInOpen = this._control.signInModal.open;
+    this._control = applyPendingFlashAndNavigationViewEffects(
+      applyPendingErrorFlashViewEffects(value, { flash: this.flashMessage }),
+      { flash: this.flashMessage, router: this.router }
+    );
     this.syncSeoFromControl(value);
+    this.syncSignInModalHost(value.signInModal, prevSignInOpen);
     this.cdr.markForCheck();
   }
 
@@ -234,7 +284,9 @@ export class PublicPlanResultsComponent implements PublicPlanResultsView, OnInit
     this.auth
       .loadCurrentUser()
       .pipe(take(1))
-      .subscribe(() => this.maybeRunPendingSave());
+      .subscribe(() =>
+        this.resumePendingSaveUseCase.execute({ isLoggedIn: this.auth.user() != null })
+      );
   }
 
   onRecoveryAction(recoveryAction: RecoveryAction): void {
@@ -264,46 +316,42 @@ export class PublicPlanResultsComponent implements PublicPlanResultsView, OnInit
   }
 
   savePlan(): void {
-    const planId = this.resolvePlanId();
-    if (!planId) {
-      this.flashMessage.show({
-        type: 'error',
-        text: this.translate.instant('public_plans.errors.restart')
+    this.initiateSaveUseCase.execute({
+      planId: this.resolvePlanId(),
+      isLoggedIn: this.auth.user() != null,
+      returnToUrl: typeof window !== 'undefined' ? window.location.href : ''
+    });
+  }
+
+  closeSignInModal(): void {
+    this.signInModalHost?.close();
+    this.control = {
+      ...this.control,
+      signInModal: { ...this.control.signInModal, open: false }
+    };
+  }
+
+  private syncSignInModalHost(modal: SignInModalViewState, prevOpen: boolean): void {
+    if (modal.open) {
+      queueMicrotask(() => {
+        if (!this.signInModalHost) {
+          return;
+        }
+        this.signInModalHost.openWithStrings(
+          modal.contextTitle,
+          modal.contextDescription,
+          modal.returnToUrl
+        );
+        this.cdr.markForCheck();
       });
       return;
     }
-
-    if (!this.auth.user()) {
-      const stored = setPendingPublicPlanSave(planId);
-      if (!stored) {
-        this.flashMessage.show({
-          type: 'error',
-          text: this.translate.instant('public_plans.errors.storage_unavailable')
-        });
-        return;
-      }
-      void this.router.navigate(['/login'], {
-        queryParams: { return_to: window.location.href }
-      });
-      return;
+    if (prevOpen) {
+      this.signInModalHost?.close();
     }
-
-    this.saveUseCase.execute({ planId });
   }
 
-  private maybeRunPendingSave(): void {
-    if (!this.auth.user() || this.pendingSaveTriggered) {
-      return;
-    }
-    const pending = peekPendingPublicPlanSave();
-    if (!pending) {
-      return;
-    }
-    this.pendingSaveTriggered = true;
-    this.saveUseCase.execute({ planId: pending.planId });
-  }
-
-  private resolvePlanId(): number {
+  resolvePlanId(): number {
     const fromQuery = Number(this.route.snapshot.queryParamMap.get('planId'));
     if (!Number.isNaN(fromQuery) && fromQuery > 0) {
       return fromQuery;

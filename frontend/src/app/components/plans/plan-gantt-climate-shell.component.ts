@@ -35,6 +35,7 @@ export type CultivationSelectionEvent = {
           (cultivationSelected)="handleCultivationSelection($event)"
           (visibleRangeChange)="handleVisibleRangeUpdate($event)"
           (adjustOrchestrationStarted)="adjustOrchestrationStarted.emit()"
+          (planMutated)="planMutated.emit()"
         >
           <ng-content select="[ganttActionPrefix]" />
         </app-gantt-chart>
@@ -70,6 +71,7 @@ export class PlanGanttClimateShellComponent implements OnChanges {
   @Input() learningOrchestrationAdjust = false;
   @Input() proposalOverlayBars: WeatherRescheduleGanttOverlayBar[] = [];
   @Output() adjustOrchestrationStarted = new EventEmitter<void>();
+  @Output() planMutated = new EventEmitter<void>();
 
   selectedCultivationId: number | null = null;
   selectedPlanType: CultivationPlanContextType = this.planType;

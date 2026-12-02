@@ -9,22 +9,28 @@ use crate::cultivation_plans_mutations::{
 use crate::optimization_job_chain::enqueue_private_plan_optimization_chain;
 use crate::public_plan_session::public_mutation_auth;
 use crate::state::AppState;
+use crate::public_plan_task_schedule_preview_json::to_json_body as task_schedule_preview_to_json;
 use crate::workbench_payload;
 use agrr_adapters_sqlite::{
     CropRowsAvailablePublicSqliteGateway, CropSqliteGateway, CultivationPlanFieldMutationSqliteGateway,
-    CultivationPlanPlanCropSqliteGateway, CultivationPlanRestPlanReadDomainSqliteGateway,
-    CultivationPlanRestPlanReadSqliteGateway, CultivationPlanSqliteGateway, FarmSqliteGateway,
-    PublicPlanCropSqliteGateway, PublicPlanSqliteGateway,
+    CultivationPlanPlanCropSqliteGateway, CultivationPlanPrivateSnapshotReadSqliteGateway,
+    CultivationPlanRestPlanReadDomainSqliteGateway, CultivationPlanRestPlanReadSqliteGateway,
+    CultivationPlanSqliteGateway, FarmSqliteGateway, PublicPlanCropSqliteGateway,
+    PublicPlanSqliteGateway,
 };
 use agrr_domain::crop::entities::CropEntity;
 use agrr_domain::crop::gateways::CropGateway;
 use agrr_domain::cultivation_plan::dtos::{
     CultivationPlanInitCrop, CultivationPlanInitFarm, CultivationPlanRestAuth,
 };
+use agrr_domain::cultivation_plan::dtos::PublicPlanTaskSchedulePreview;
 use agrr_domain::cultivation_plan::interactors::{
-    CultivationPlanInitializeInteractor, RetrieveCultivationPlanInteractor,
+    CultivationPlanInitializeInteractor, PublicPlanTaskSchedulePreviewInteractor,
+    RetrieveCultivationPlanInteractor,
 };
-use agrr_domain::cultivation_plan::ports::RetrieveCultivationPlanOutputPort;
+use agrr_domain::cultivation_plan::ports::{
+    PublicPlanTaskSchedulePreviewOutputPort, RetrieveCultivationPlanOutputPort,
+};
 use agrr_domain::farm::entities::FarmEntity;
 use agrr_domain::farm::interactors::FarmListReferenceForRegionInteractor;
 use agrr_domain::farm::ports::FarmListReferenceForRegionOutputPort;
@@ -62,6 +68,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/public_plans/cultivation_plans/{id}/data",
             get(public_plan_data),
+        )
+        .route(
+            "/api/v1/public_plans/cultivation_plans/{id}/task_schedule_preview",
+            get(public_plan_task_schedule_preview),
         )
         .route(
             "/api/v1/public_plans/cultivation_plans/{id}/adjust",
@@ -577,6 +587,58 @@ impl RetrieveCultivationPlanOutputPort for DataPresenter {
 
     fn on_unexpected(&mut self, message: &str) {
         self.body = Some(DataOutcome::Unexpected(message.to_string()));
+    }
+}
+
+enum TaskSchedulePreviewOutcome {
+    Success(PublicPlanTaskSchedulePreview),
+    NotFound,
+}
+
+struct TaskSchedulePreviewPresenter {
+    body: Option<TaskSchedulePreviewOutcome>,
+}
+
+impl PublicPlanTaskSchedulePreviewOutputPort for TaskSchedulePreviewPresenter {
+    fn on_success(&mut self, dto: PublicPlanTaskSchedulePreview) {
+        self.body = Some(TaskSchedulePreviewOutcome::Success(dto));
+    }
+
+    fn on_not_found(&mut self) {
+        self.body = Some(TaskSchedulePreviewOutcome::NotFound);
+    }
+}
+
+async fn public_plan_task_schedule_preview(
+    State(state): State<AppState>,
+    Path(plan_id): Path<i64>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let pool = state.sqlite.clone();
+    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+    let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool);
+    let mut presenter = TaskSchedulePreviewPresenter { body: None };
+    let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
+        &mut presenter,
+        plan_id,
+        &plan_gateway,
+        &private_read,
+    );
+    interactor.call().map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"success": false, "errors": [e.to_string()]})),
+        )
+    })?;
+    match presenter.body {
+        Some(TaskSchedulePreviewOutcome::Success(dto)) => Ok(Json(task_schedule_preview_to_json(dto))),
+        Some(TaskSchedulePreviewOutcome::NotFound) => Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"success": false, "errors": ["not found"]})),
+        )),
+        None => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"success": false, "errors": ["no response"]})),
+        )),
     }
 }
 

@@ -1,5 +1,5 @@
 import { of, throwError } from 'rxjs';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { FieldCultivationClimateData } from '../../../domain/plans/field-cultivation-climate-data';
 import { FieldClimateGateway } from './field-climate.gateway';
 import { FieldClimatePresentationDto } from './load-field-climate.dtos';
@@ -195,6 +195,51 @@ describe('LoadFieldClimateUseCase', () => {
       name: 'Weeding',
       deltaDaysLabel: '+2',
       gddDeltaLabel: '+10.5'
+    });
+  });
+
+  it('does not call workbench gateways when planType is public even with planId', () => {
+    const gateway: FieldClimateGateway = {
+      fetchFieldClimateData: () => of(sampleData)
+    };
+
+    const listWorkRecords = vi.fn(() => throwError(() => new Error('unauthorized')));
+    const getTaskSchedule = vi.fn(() => throwError(() => new Error('unauthorized')));
+    const workRecordsGateway: WorkRecordGateway = {
+      ...workRecordGateway,
+      listWorkRecords
+    };
+    const planGatewayUnauthorized = {
+      ...planGateway,
+      getTaskSchedule
+    } as unknown as PlanGateway;
+
+    let presented: FieldClimatePresentationDto | null = null;
+    let onErrorCalled = false;
+    const outputPort: LoadFieldClimateOutputPort = {
+      present: (dto) => {
+        presented = dto;
+      },
+      onError: () => {
+        onErrorCalled = true;
+      }
+    };
+
+    const useCase = new LoadFieldClimateUseCase(
+      outputPort,
+      gateway,
+      workRecordsGateway,
+      planGatewayUnauthorized
+    );
+    useCase.execute({ fieldCultivationId: 1, planType: 'public', planId: 99 });
+
+    expect(listWorkRecords).not.toHaveBeenCalled();
+    expect(getTaskSchedule).not.toHaveBeenCalled();
+    expect(onErrorCalled).toBe(false);
+    expect(presented).toEqual({
+      climateData: sampleData,
+      workDayMarkers: [],
+      latestImplementation: null
     });
   });
 

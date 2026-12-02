@@ -118,4 +118,22 @@ describe('PublicPlanApiGateway', () => {
       expect(apiClient.get).toHaveBeenCalledWith('/api/v1/public_plans/farms', { params: undefined });
     });
   });
+
+  describe('getTaskSchedulePreview', () => {
+    it('calls public task_schedule_preview endpoint', async () => {
+      const preview = {
+        items: [{ scheduled_date: '2026-06-01', task_name: '除草', crop_name: 'トマト', category: 'general' }],
+        total_count: 4,
+        remaining_count: 1,
+        task_schedule_sync_state: 'ready'
+      };
+      vi.mocked(apiClient.get).mockReturnValue(of(preview));
+
+      const result = await firstValueFrom(gateway.getTaskSchedulePreview(42));
+      expect(result).toEqual(preview);
+      expect(apiClient.get).toHaveBeenCalledWith(
+        '/api/v1/public_plans/cultivation_plans/42/task_schedule_preview'
+      );
+    });
+  });
 });

@@ -822,6 +822,31 @@
   height: 0;
 }
 
+.public-plan-optimizing__auto-save-card {
+  margin-top: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-primary-border-soft);
+  background: var(--color-surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.public-plan-optimizing__auto-save-card p {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  flex: 1 1 14rem;
+}
+
+.public-plan-optimizing__auto-save-status {
+  color: var(--color-success-dark);
+  font-weight: var(--font-weight-semibold);
+}
+
 /* 最適化失敗: page-alert-error パターン（plan-optimizing / COMPONENT-GUIDE 準拠） */
 .page-alert-error.public-plan-optimizing__error {
   margin-top: 0;

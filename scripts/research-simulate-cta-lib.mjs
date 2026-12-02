@@ -15,6 +15,25 @@ export const MOBILE_BREAKPOINT_PX = 960;
 /** VitePress static build mounts doc outline in `.VPDocAside` (not `.VPSidebar`). */
 export const DESKTOP_CTA_MOUNT_SELECTOR = '.VPDocAside';
 
+/** Synced with frontend/src/app/core/seo/entry-schedule-prerender-catalog.json cropIds */
+export const ENTRY_SCHEDULE_CROP_IDS = {
+  tomato: 1,
+  potato: 2,
+  onion: 3,
+  cabbage: 4,
+  carrot: 5,
+  lettuce: 6,
+  spinach: 7,
+  eggplant: 8,
+  cucumber: 9,
+  bell_pepper: 10,
+  radish: 11,
+  broccoli: 12,
+  chinese_cabbage: 13,
+  corn: 14,
+  pumpkin: 15
+};
+
 export const CROP_LABELS = {
   tomato: { ja: 'トマト', en: 'Tomato' },
   potato: { ja: 'じゃがいも', en: 'Potato' },
@@ -53,6 +72,14 @@ export function isResearchRequirementsPage(pathname) {
   return /\/(gdd_requirements|temperature_requirements)(\.html)?$/.test(pathname);
 }
 
+export function isResearchEntrySchedulePage(pathname) {
+  return /\/(npk_absorption|major_pests)(\.html)?$/.test(pathname);
+}
+
+export function isResearchCtaTargetPage(pathname) {
+  return isResearchRequirementsPage(pathname) || isResearchEntrySchedulePage(pathname);
+}
+
 export function cropSlugFromResearchPath(pathname) {
   const match = pathname.match(/research_reports\/([^/]+)\//);
   return match ? match[1] : null;
@@ -69,7 +96,30 @@ export function pageTypeFromResearchPath(pathname) {
   if (/\/gdd_requirements/.test(pathname)) {
     return 'gdd';
   }
+  if (/\/npk_absorption/.test(pathname)) {
+    return 'npk';
+  }
+  if (/\/major_pests/.test(pathname)) {
+    return 'pests';
+  }
   return null;
+}
+
+export function buildEntryScheduleHref(slug, { utmMedium } = {}) {
+  const cropId = ENTRY_SCHEDULE_CROP_IDS[slug];
+  if (!cropId) {
+    throw new Error(`missing entry schedule crop id for ${slug}`);
+  }
+  const params = new URLSearchParams();
+  if (utmMedium) {
+    params.set('utm_source', 'research');
+    params.set('utm_medium', utmMedium);
+    params.set('utm_content', slug);
+  }
+  const query = params.toString();
+  return query
+    ? `/entry-schedule/crop/${cropId}?${query}`
+    : `/entry-schedule/crop/${cropId}`;
 }
 
 export function buildPublicPlanHref(slug, { utmMedium } = {}) {
@@ -81,6 +131,40 @@ export function buildPublicPlanHref(slug, { utmMedium } = {}) {
     params.set('utm_content', slug);
   }
   return `/public-plans/new?${params.toString()}`;
+}
+
+export function buildEntryScheduleSidebarCtaCopy(lang, slug, pageType) {
+  const labels = CROP_LABELS[slug];
+  if (!labels) {
+    throw new Error(`missing crop labels for ${slug}`);
+  }
+  const cropLabel = lang === 'en' ? labels.en : labels.ja;
+  const title = lang === 'en' ? 'Seasonal crop guide' : '栽培時期の目安';
+  const body =
+    pageType === 'npk'
+      ? lang === 'en'
+        ? `See a field-ready timeline for ${cropLabel} nutrients and tasks — no wait.`
+        : `${cropLabel}の栄養と作業の目安を、待ち時間なくすぐ確認できます。`
+      : lang === 'en'
+        ? `Browse ${cropLabel} pest risks and seasonal tasks instantly.`
+        : `${cropLabel}の病害虫と季節作業を、すぐに閲覧できます。`;
+  const button = lang === 'en' ? 'View guide →' : '栽培ガイドを見る →';
+  return { title, body, button };
+}
+
+export function buildEntryScheduleMobileCtaCopy(lang, slug) {
+  const labels = CROP_LABELS[slug];
+  if (!labels) {
+    throw new Error(`missing crop labels for ${slug}`);
+  }
+  const cropLabel = lang === 'en' ? labels.en : labels.ja;
+  return {
+    label:
+      lang === 'en'
+        ? `${cropLabel} seasonal guide (instant)`
+        : `${cropLabel}の栽培時期ガイド（すぐ見る）`,
+    button: lang === 'en' ? 'View guide →' : 'ガイドを見る →'
+  };
 }
 
 export function buildSidebarCtaCopy(lang, slug, pageType) {
@@ -121,7 +205,7 @@ export function buildMobileCtaCopy(lang, slug) {
 /** Inline capture handler: HTML is no-cache on GCS; bypasses stale immutable JS + VitePress router. */
 export function buildResearchCtaInlineBypassScript() {
   return `<script>
-(function(){var s='.agrr-research-sidebar-cta a,.agrr-research-mobile-cta a,.agrr-gdd-simulate-cta a';document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;var a=e.target.closest('a');if(!a||!a.matches(s))return;var h=a.getAttribute('href')||'';if(h.indexOf('/public-plans/new')===-1&&h.indexOf('agrr.net/public-plans/new')===-1)return;e.preventDefault();e.stopImmediatePropagation();window.open(a.href,'_blank','noopener,noreferrer');},true);})();
+(function(){var s='.agrr-research-sidebar-cta a,.agrr-research-mobile-cta a,.agrr-gdd-simulate-cta a';document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;var a=e.target.closest('a');if(!a||!a.matches(s))return;var h=a.getAttribute('href')||'';if(h.indexOf('/public-plans/new')===-1&&h.indexOf('agrr.net/public-plans/new')===-1&&h.indexOf('/entry-schedule/crop/')===-1)return;e.preventDefault();e.stopImmediatePropagation();window.open(a.href,'_blank','noopener,noreferrer');},true);})();
 </script>`;
 }
 
@@ -137,6 +221,14 @@ export function listAllResearchCtaHtmlPaths(researchDir) {
     .filter((fullPath) =>
       readFileSync(fullPath, 'utf8').includes(RESEARCH_CTA_SCRIPT_MARKER_START)
     )
+    .map((fullPath) => fullPath.slice(researchDir.length + 1).split('\\').join('/'))
+    .sort();
+}
+
+export function listResearchEntryScheduleHtmlPaths(researchDir) {
+  return walkFiles(researchDir, (fullPath) =>
+    /(npk_absorption|major_pests)\.html$/.test(fullPath)
+  )
     .map((fullPath) => fullPath.slice(researchDir.length + 1).split('\\').join('/'))
     .sort();
 }
@@ -181,6 +273,18 @@ export function verifyResearchCtaAsset(assetContent) {
   }
   if (!assetContent.includes('temperature_requirements')) {
     errors.push('missing temperature_requirements page support');
+  }
+  if (!assetContent.includes('npk_absorption')) {
+    errors.push('missing npk_absorption page support');
+  }
+  if (!assetContent.includes('major_pests')) {
+    errors.push('missing major_pests page support');
+  }
+  if (!assetContent.includes('/entry-schedule/crop/')) {
+    errors.push('missing entry-schedule crop link builder');
+  }
+  if (!assetContent.includes('data-cta-key')) {
+    errors.push('missing data-cta-key for SPA navigation CTA refresh');
   }
   if (!assetContent.includes('target="_blank"')) {
     errors.push('missing target="_blank" on sidebar/mobile CTA links');

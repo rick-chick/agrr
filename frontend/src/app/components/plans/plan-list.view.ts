@@ -15,6 +15,7 @@ export type PlanListViewState = {
   pendingSuccessFlash: PendingSuccessFlashRequest | null;
   pendingNavigation: PendingNavigationRequest | null;
   savingPublicPlan: boolean;
+  resolvedHandoffPlanId: number | null;
 };
 
 export interface PlanListView {
