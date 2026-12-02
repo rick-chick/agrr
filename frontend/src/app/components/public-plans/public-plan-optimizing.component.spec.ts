@@ -7,10 +7,11 @@ import { vi } from 'vitest';
 import { PublicPlanOptimizingComponent } from './public-plan-optimizing.component';
 import { PublicPlanOptimizingViewState } from './public-plan-optimizing.view';
 import { SubscribePublicPlanOptimizationUseCase } from '../../usecase/public-plans/subscribe-public-plan-optimization.usecase';
-import {
-  PublicPlanOptimizingPresenter,
-  PUBLIC_PLAN_OPTIMIZING_PROVIDERS
-} from '../../usecase/public-plans/public-plan-optimizing.providers';
+import { PreparePublicPlanAutoSavePendingUseCase } from '../../usecase/public-plans/prepare-public-plan-auto-save-pending.usecase';
+import { SyncPublicPlanAutoSavePendingUseCase } from '../../usecase/public-plans/sync-public-plan-auto-save-pending.usecase';
+import { SUBSCRIBE_PUBLIC_PLAN_OPTIMIZATION_OUTPUT_PORT } from '../../usecase/public-plans/subscribe-public-plan-optimization.output-port';
+import { SYNC_PUBLIC_PLAN_AUTO_SAVE_PENDING_OUTPUT_PORT } from '../../usecase/public-plans/sync-public-plan-auto-save-pending.output-port';
+import { PublicPlanOptimizingPresenter } from '../../usecase/public-plans/public-plan-optimizing.providers';
 import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
 import { PublicPlanStore } from '../../services/public-plans/public-plan-store.service';
 import { UxAnalyticsService } from '../../services/ux-analytics.service';
@@ -24,7 +25,9 @@ import {
 describe('PublicPlanOptimizingComponent', () => {
   let fixture: ComponentFixture<PublicPlanOptimizingComponent>;
   let component: PublicPlanOptimizingComponent;
-  let mockUseCase: { execute: ReturnType<typeof vi.fn>; unsubscribe: ReturnType<typeof vi.fn> };
+  let mockSubscribeUseCase: { execute: ReturnType<typeof vi.fn>; unsubscribe: ReturnType<typeof vi.fn> };
+  let mockPrepareUseCase: { execute: ReturnType<typeof vi.fn> };
+  let mockSyncUseCase: { execute: ReturnType<typeof vi.fn> };
   let presenter: PublicPlanOptimizingPresenter;
   let uxAnalytics: { trackRecoveryAction: ReturnType<typeof vi.fn> };
   let authUser: { id: number; name: string } | null;
@@ -40,18 +43,37 @@ describe('PublicPlanOptimizingComponent', () => {
       user: vi.fn(() => authUser),
       loadCurrentUser: vi.fn(() => of(authUser))
     };
-    mockUseCase = { execute: vi.fn(), unsubscribe: vi.fn() };
+    mockSubscribeUseCase = { execute: vi.fn(), unsubscribe: vi.fn() };
+    mockPrepareUseCase = {
+      execute: vi.fn((planId: number) => {
+        if (!planId || planId <= 0) {
+          return { ok: false, reason: 'invalid_plan' } as const;
+        }
+        if (!setPendingPublicPlanSave(planId)) {
+          return { ok: false, reason: 'storage_unavailable' } as const;
+        }
+        return { ok: true } as const;
+      })
+    };
+    mockSyncUseCase = { execute: vi.fn() };
     uxAnalytics = { trackRecoveryAction: vi.fn() };
 
     TestBed.overrideComponent(PublicPlanOptimizingComponent, {
       set: {
         styleUrls: [],
         providers: [
-          { provide: SubscribePublicPlanOptimizationUseCase, useValue: mockUseCase },
-          ...PUBLIC_PLAN_OPTIMIZING_PROVIDERS.filter(
-            (provider) =>
-              (provider as { provide?: unknown }).provide !== SubscribePublicPlanOptimizationUseCase
-          ),
+          PublicPlanOptimizingPresenter,
+          {
+            provide: SUBSCRIBE_PUBLIC_PLAN_OPTIMIZATION_OUTPUT_PORT,
+            useExisting: PublicPlanOptimizingPresenter
+          },
+          {
+            provide: SYNC_PUBLIC_PLAN_AUTO_SAVE_PENDING_OUTPUT_PORT,
+            useExisting: PublicPlanOptimizingPresenter
+          },
+          { provide: SubscribePublicPlanOptimizationUseCase, useValue: mockSubscribeUseCase },
+          { provide: PreparePublicPlanAutoSavePendingUseCase, useValue: mockPrepareUseCase },
+          { provide: SyncPublicPlanAutoSavePendingUseCase, useValue: mockSyncUseCase },
           {
             provide: ActivatedRoute,
             useValue: {
