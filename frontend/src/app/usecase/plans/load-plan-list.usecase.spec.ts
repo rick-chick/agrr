@@ -1,5 +1,5 @@
 import { of } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanVsActualSummary } from '../../domain/plans/plan-vs-actual-summary';
 import { PublicPlanStore } from '../../services/public-plans/public-plan-store.service';
 import {
@@ -11,6 +11,11 @@ import { LoadPlanListOutputPort } from './load-plan-list.output-port';
 import { PlanGateway } from './plan-gateway';
 
 describe('LoadPlanListUseCase', () => {
+  beforeEach(() => {
+    clearPendingPublicPlanSave();
+    sessionStorage.clear();
+  });
+
   afterEach(() => {
     clearPendingPublicPlanSave();
     sessionStorage.clear();
