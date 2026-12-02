@@ -83,6 +83,32 @@ describe('login-auth-urls', () => {
     expect(requiresAuthForDirectLanding('/api-keys')).toBe(true);
   });
 
+  it('requires auth for master resource prefixes (Rust AUTH_REQUIRED_PREFIXES parity)', () => {
+    for (const path of [
+      '/farms',
+      '/farms/42',
+      '/crops',
+      '/fertilizes',
+      '/pests',
+      '/pesticides',
+      '/agricultural_tasks',
+      '/interaction_rules'
+    ]) {
+      expect(requiresAuthForDirectLanding(path), path).toBe(true);
+    }
+    expect(requiresAuthForDirectLanding('/farms/')).toBe(true);
+  });
+
+  it('oauthReturnToUrl hubs master paths through _post_login', () => {
+    expect(
+      oauthReturnToUrl({
+        href: `${origin}/farms/99/edit`,
+        pathname: '/farms/99/edit',
+        origin
+      })
+    ).toBe(`${origin}/?_post_login=${encodeURIComponent('/farms/99/edit')}`);
+  });
+
   it('uses return_to query for OAuth when provided', () => {
     const loc = { href: `${origin}/login`, pathname: '/login', origin };
     const plans = `${origin}/plans?x=1`;

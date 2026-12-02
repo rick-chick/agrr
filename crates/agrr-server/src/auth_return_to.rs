@@ -236,17 +236,22 @@ pub fn normalize_oauth_return_to(url: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod oauth_env_test_lock {
     use std::sync::Mutex;
 
     static ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-    fn env_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn env_test_lock() -> std::sync::MutexGuard<'static, ()> {
         ENV_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::oauth_env_test_lock::env_test_lock;
 
     #[test]
     fn google_oauth_configured_rejects_empty_and_placeholders() {
@@ -421,6 +426,77 @@ mod tests {
             "https://agrr.net/auth/google_oauth2/callback"
         );
         std::env::remove_var("GOOGLE_OAUTH_REDIRECT_URI");
+        std::env::remove_var("FRONTEND_URL");
+    }
+
+    #[test]
+    fn normalize_oauth_return_to_hubs_all_auth_required_prefixes() {
+        for path in [
+            "/farms",
+            "/farms/1",
+            "/crops",
+            "/fertilizes",
+            "/pests",
+            "/pesticides",
+            "/agricultural_tasks",
+            "/interaction_rules",
+            "/api-keys",
+        ] {
+            let url = format!("https://agrr.net{path}");
+            let out = normalize_oauth_return_to(&url);
+            assert!(
+                out.contains("_post_login="),
+                "expected hub for {path}, got {out}"
+            );
+            assert!(
+                !out.contains(path),
+                "full path must be encoded in query, not path segment: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn normalize_oauth_return_to_passthrough_invalid_url() {
+        assert_eq!(
+            normalize_oauth_return_to("not-a-valid-url"),
+            "not-a-valid-url"
+        );
+    }
+
+    #[test]
+    fn append_oauth_conversion_query_preserves_post_login_on_hub() {
+        let hub = "http://127.0.0.1:4200/?_post_login=%2Fplans";
+        let out = append_oauth_conversion_query(hub);
+        assert!(out.contains("_post_login="), "out: {out}");
+        assert!(out.contains("_agrr_oauth=1"), "out: {out}");
+    }
+
+    #[test]
+    fn append_oauth_conversion_query_is_idempotent_for_agrr_oauth() {
+        let once = append_oauth_conversion_query("http://127.0.0.1:4200/");
+        let twice = append_oauth_conversion_query(&once);
+        assert_eq!(once.matches("_agrr_oauth=1").count(), 1);
+        assert_eq!(twice.matches("_agrr_oauth=1").count(), 1);
+    }
+
+    #[test]
+    fn default_oauth_success_redirect_includes_conversion_and_post_login() {
+        let _guard = env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+        let out = append_oauth_conversion_query(&default_post_login_redirect());
+        assert!(out.contains("_post_login=%2Fplans"), "out: {out}");
+        assert!(out.contains("_agrr_oauth=1"), "out: {out}");
+        std::env::remove_var("FRONTEND_URL");
+    }
+
+    #[test]
+    fn spa_login_redirect_url_omits_disallowed_return_to() {
+        let _guard = env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+        assert_eq!(
+            spa_login_redirect_url(Some("https://evil.example/phish"), None),
+            "http://127.0.0.1:4200/login"
+        );
         std::env::remove_var("FRONTEND_URL");
     }
 }
