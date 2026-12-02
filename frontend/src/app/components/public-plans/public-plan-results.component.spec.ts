@@ -21,7 +21,7 @@ import { UxAnalyticsService } from '../../services/ux-analytics.service';
 @Component({
   selector: 'app-plan-gantt-climate-shell',
   standalone: true,
-  template: ''
+  template: '<ng-content select="[ganttActionPrefix]" />'
 })
 class StubPlanGanttClimateShellComponent {
   @Input() data: unknown;
@@ -495,7 +495,130 @@ describe('PublicPlanResultsComponent (template)', () => {
     });
   });
 
-  it('places gantt before next steps and collapsible private preview after next steps', async () => {
+  it('shows guest gantt save CTA that triggers savePlan on click', async () => {
+    const { TestBed } = await import('@angular/core/testing');
+    const { provideRouter, Router } = await import('@angular/router');
+    const { TranslateModule, TranslateService } = await import('@ngx-translate/core');
+    const { PublicPlanResultsComponent } = await import('./public-plan-results.component');
+    const { LoadPublicPlanResultsUseCase } = await import(
+      '../../usecase/public-plans/load-public-plan-results.usecase'
+    );
+    const { SavePublicPlanUseCase } = await import('../../usecase/public-plans/save-public-plan.usecase');
+    const { PublicPlanResultsPresenter } = await import(
+      '../../usecase/public-plans/public-plan-results.providers'
+    );
+    const { PublicPlanStore } = await import('../../services/public-plans/public-plan-store.service');
+    const { FlashMessageService } = await import('../../services/flash-message.service');
+    const { AuthService } = await import('../../services/auth.service');
+    const { AppSeoMetaService } = await import('../../core/seo/app-seo-meta.service');
+    const { ActivatedRoute } = await import('@angular/router');
+    const { of } = await import('rxjs');
+    const { vi } = await import('vitest');
+
+    Object.defineProperty(window, 'location', {
+      value: { href: 'http://localhost:4200/public-plans/results?planId=1' },
+      writable: true,
+      configurable: true
+    });
+
+    const publicPlanSessionMock = {
+      state: { planId: 1, farm: { name: 'Test Farm', region: 'jp' } },
+      setPlanId: vi.fn(),
+      reset: vi.fn(),
+      ensureSessionToken: () => 'test-session-token'
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [PublicPlanResultsComponent, TranslateModule.forRoot()],
+      providers: [
+        provideRouter([]),
+        { provide: LoadPublicPlanResultsUseCase, useValue: { execute: vi.fn() } },
+        { provide: SavePublicPlanUseCase, useValue: { execute: vi.fn() } },
+        { provide: PublicPlanResultsPresenter, useValue: { setView: vi.fn() } },
+        { provide: PublicPlanStore, useValue: publicPlanSessionMock },
+        { provide: PUBLIC_PLAN_SESSION_PORT, useValue: publicPlanSessionMock },
+        { provide: FlashMessageService, useValue: { show: vi.fn() } },
+        {
+          provide: AuthService,
+          useValue: { user: vi.fn(() => null), loadCurrentUser: vi.fn(() => of(null)) }
+        },
+        {
+          provide: AppSeoMetaService,
+          useValue: { refreshPublicPlanResultsMeta: vi.fn() }
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { queryParamMap: { get: vi.fn().mockReturnValue('1') } } }
+        }
+      ]
+    })
+      .overrideComponent(PublicPlanResultsComponent, {
+        remove: { imports: [PlanGanttClimateShellComponent] },
+        add: { imports: [StubPlanGanttClimateShellComponent] }
+      })
+      .compileComponents();
+
+    const fixture = TestBed.createComponent(PublicPlanResultsComponent);
+    const router = TestBed.inject(Router);
+    const navigateSpy = vi.spyOn(router, 'navigate');
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('ja', {
+      'public_plans.title': '作付け計画を作成',
+      'public_plans.breadcrumb_root': '作付け計画を作成',
+      'public_plans.results.breadcrumb': '結果',
+      'public_plans.results.gantt_save.cta': 'この計画を無料で保存',
+      'public_plans.results.gantt_save.hint': 'ログイン後、自動でマイプランに保存されます',
+      'public_plans.results.private_value_preview.toggle_summary': 'ログイン後に使える機能（3）',
+      'public_plans.results.private_value_preview.lead': 'マイプランに保存すると利用できます。',
+      'public_plans.results.private_value_preview.weather_reschedule.title': '天候リスケ',
+      'public_plans.results.private_value_preview.weather_reschedule.description': '天候提案',
+      'public_plans.results.private_value_preview.learn_loop.title': '学習ループ',
+      'public_plans.results.private_value_preview.learn_loop.description': '学習',
+      'public_plans.results.private_value_preview.work_gdd_comparison.title': '作業 GDD 比較',
+      'public_plans.results.private_value_preview.work_gdd_comparison.description': 'GDD比較',
+      'public_plans.results.next_steps.title': '次のステップ',
+      'public_plans.results.next_steps.lead': '保存後はこの順で進めましょう。',
+      'public_plans.results.next_steps.step_label.1': 'ステップ 1',
+      'public_plans.results.next_steps.step_label.2': 'ステップ 2',
+      'public_plans.results.next_steps.step_label.3': 'ステップ 3',
+      'public_plans.results.next_steps.save.title': 'マイプランに保存',
+      'public_plans.results.next_steps.save.description': '取り込み',
+      'public_plans.results.next_steps.task_schedule.title': '作業予定を確認',
+      'public_plans.results.next_steps.task_schedule.description': '確認',
+      'public_plans.results.next_steps.work_record.title': '作業を記録',
+      'public_plans.results.next_steps.work_record.description': '記録',
+      'public_plans.results.next_steps.cta.login_save': 'ログインして保存',
+      'public_plans.results.next_steps.locked_hint': '保存後に利用できます'
+    });
+    translate.setDefaultLang('ja');
+    translate.use('ja');
+
+    fixture.componentInstance.control = {
+      loading: false,
+      error: null,
+      data: { success: true, data: { id: 1, fields: [], crops: [], cultivations: [] } } as never,
+      savedPrivatePlanId: null,
+      pendingErrorFlash: null,
+      pendingSuccessFlash: null,
+      pendingNavigation: null
+    };
+    fixture.detectChanges();
+
+    const saveCta = fixture.nativeElement.querySelector(
+      '.public-plan-results__gantt-save-cta'
+    ) as HTMLButtonElement;
+    expect(saveCta).not.toBeNull();
+    expect(saveCta.textContent).toContain('この計画を無料で保存');
+
+    saveCta.click();
+
+    expect(localStorage.getItem('agrr_pending_public_plan_save')).toContain('"planId":1');
+    expect(navigateSpy).toHaveBeenCalledWith(['/login'], {
+      queryParams: { return_to: 'http://localhost:4200/public-plans/results?planId=1' }
+    });
+  });
+
+  it('places gantt before private preview and next steps for guests', async () => {
     const { TestBed } = await import('@angular/core/testing');
     const { provideRouter } = await import('@angular/router');
     const { TranslateModule, TranslateService } = await import('@ngx-translate/core');
@@ -583,7 +706,9 @@ describe('PublicPlanResultsComponent (template)', () => {
       'public_plans.results.next_steps.cta.login_save': 'ログインして保存',
       'public_plans.results.next_steps.cta.save': 'マイプランに保存',
       'public_plans.results.next_steps.locked_hint': '保存後に利用できます',
-      'public_plans.results.view_my_plans': 'マイプラン一覧'
+      'public_plans.results.view_my_plans': 'マイプラン一覧',
+      'public_plans.results.gantt_save.cta': 'この計画を無料で保存',
+      'public_plans.results.gantt_save.hint': 'ログイン後、自動でマイプランに保存されます'
     });
     translate.setDefaultLang('ja');
     translate.use('ja');
@@ -637,12 +762,132 @@ describe('PublicPlanResultsComponent (template)', () => {
     expect(gantt).not.toBeNull();
     expect(nextSteps).not.toBeNull();
     expect(preview).not.toBeNull();
-    expect(gantt.compareDocumentPosition(nextSteps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(nextSteps.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(gantt.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(preview.compareDocumentPosition(nextSteps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    expect(fixture.nativeElement.querySelector('.public-plan-results__gantt-prefix')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.public-plan-results__gantt-prefix')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.public-plan-results__gantt-save-cta')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.btn-white')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('次のステップ');
     expect(fixture.nativeElement.querySelector('details.public-plan-private-value-preview')).not.toBeNull();
+  });
+
+  it('shows view my plans in gantt prefix and next-steps before preview when logged in', async () => {
+    const { TestBed } = await import('@angular/core/testing');
+    const { provideRouter } = await import('@angular/router');
+    const { TranslateModule, TranslateService } = await import('@ngx-translate/core');
+    const { PublicPlanResultsComponent } = await import('./public-plan-results.component');
+    const { LoadPublicPlanResultsUseCase } = await import(
+      '../../usecase/public-plans/load-public-plan-results.usecase'
+    );
+    const { SavePublicPlanUseCase } = await import('../../usecase/public-plans/save-public-plan.usecase');
+    const { PublicPlanResultsPresenter } = await import(
+      '../../usecase/public-plans/public-plan-results.providers'
+    );
+    const { PublicPlanStore } = await import('../../services/public-plans/public-plan-store.service');
+    const { FlashMessageService } = await import('../../services/flash-message.service');
+    const { AuthService } = await import('../../services/auth.service');
+    const { AppSeoMetaService } = await import('../../core/seo/app-seo-meta.service');
+    const { ActivatedRoute } = await import('@angular/router');
+    const { of } = await import('rxjs');
+    const { vi } = await import('vitest');
+
+    const publicPlanSessionMock = {
+      state: { planId: 1, farm: { name: 'Test Farm', region: 'jp' } },
+      setPlanId: vi.fn(),
+      reset: vi.fn(),
+      ensureSessionToken: () => 'test-session-token'
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [PublicPlanResultsComponent, TranslateModule.forRoot()],
+      providers: [
+        provideRouter([]),
+        { provide: LoadPublicPlanResultsUseCase, useValue: { execute: vi.fn() } },
+        { provide: SavePublicPlanUseCase, useValue: { execute: vi.fn() } },
+        { provide: PublicPlanResultsPresenter, useValue: { setView: vi.fn() } },
+        {
+          provide: PublicPlanStore,
+          useValue: publicPlanSessionMock
+        },
+        { provide: PUBLIC_PLAN_SESSION_PORT, useValue: publicPlanSessionMock },
+        { provide: FlashMessageService, useValue: { show: vi.fn() } },
+        {
+          provide: AuthService,
+          useValue: {
+            user: vi.fn(() => ({ id: 1, email: 'farmer@example.com' })),
+            loadCurrentUser: vi.fn(() => of({ id: 1, email: 'farmer@example.com' }))
+          }
+        },
+        {
+          provide: AppSeoMetaService,
+          useValue: { refreshPublicPlanResultsMeta: vi.fn() }
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { queryParamMap: { get: vi.fn().mockReturnValue('1') } } }
+        }
+      ]
+    })
+      .overrideComponent(PublicPlanResultsComponent, {
+        remove: { imports: [PlanGanttClimateShellComponent] },
+        add: { imports: [StubPlanGanttClimateShellComponent] }
+      })
+      .compileComponents();
+
+    const fixture = TestBed.createComponent(PublicPlanResultsComponent);
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('ja', {
+      'public_plans.title': '作付け計画を作成',
+      'public_plans.breadcrumb_root': '作付け計画を作成',
+      'public_plans.results.breadcrumb': '結果',
+      'public_plans.results.view_my_plans': 'マイプラン一覧',
+      'public_plans.results.private_value_preview.toggle_summary_logged_in': '保存後に使える機能（3）',
+      'public_plans.results.private_value_preview.lead': 'マイプランに保存すると利用できます。',
+      'public_plans.results.private_value_preview.weather_reschedule.title': '天候リスケ',
+      'public_plans.results.private_value_preview.weather_reschedule.description': '天候提案',
+      'public_plans.results.private_value_preview.learn_loop.title': '学習ループ',
+      'public_plans.results.private_value_preview.learn_loop.description': '学習',
+      'public_plans.results.private_value_preview.work_gdd_comparison.title': '作業 GDD 比較',
+      'public_plans.results.private_value_preview.work_gdd_comparison.description': 'GDD比較',
+      'public_plans.results.next_steps.title': '次のステップ',
+      'public_plans.results.next_steps.lead': '保存後はこの順で進めましょう。',
+      'public_plans.results.next_steps.step_label.1': 'ステップ 1',
+      'public_plans.results.next_steps.step_label.2': 'ステップ 2',
+      'public_plans.results.next_steps.step_label.3': 'ステップ 3',
+      'public_plans.results.next_steps.save.title': 'マイプランに保存',
+      'public_plans.results.next_steps.save.description': '取り込み',
+      'public_plans.results.next_steps.task_schedule.title': '作業予定を確認',
+      'public_plans.results.next_steps.task_schedule.description': '確認',
+      'public_plans.results.next_steps.work_record.title': '作業を記録',
+      'public_plans.results.next_steps.work_record.description': '記録',
+      'public_plans.results.next_steps.cta.save': 'マイプランに保存',
+      'public_plans.results.next_steps.locked_hint': '保存後に利用できます'
+    });
+    translate.setDefaultLang('ja');
+    translate.use('ja');
+
+    fixture.componentInstance.control = {
+      loading: false,
+      error: null,
+      data: { success: true, data: { id: 1, fields: [], crops: [], cultivations: [] } } as never,
+      savedPrivatePlanId: null,
+      pendingErrorFlash: null,
+      pendingSuccessFlash: null,
+      pendingNavigation: null
+    };
+    fixture.detectChanges();
+
+    const nextSteps = fixture.nativeElement.querySelector('app-public-plan-results-next-steps');
+    const preview = fixture.nativeElement.querySelector('app-public-plan-private-value-preview');
+    expect(nextSteps.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.public-plan-results__gantt-save-cta')).toBeNull();
+    const myPlansLink = fixture.nativeElement.querySelector(
+      '.public-plan-results__gantt-prefix a.btn-white'
+    ) as HTMLAnchorElement;
+    expect(myPlansLink).not.toBeNull();
+    expect(myPlansLink.getAttribute('href')).toContain('/plans');
+    expect(myPlansLink.textContent).toContain('マイプラン一覧');
   });
 
   it('shows save-after private preview summary when logged in', async () => {

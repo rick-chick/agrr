@@ -6,6 +6,10 @@ import { of } from 'rxjs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { LoginComponent } from './login.component';
 import { AuthService } from '../../../services/auth.service';
+import {
+  clearPendingPublicPlanSave,
+  setPendingPublicPlanSave
+} from '../../../services/public-plans/pending-public-plan-save';
 
 const origin = 'http://localhost:4200';
 
@@ -47,6 +51,7 @@ describe('LoginComponent', () => {
   });
 
   afterEach(() => {
+    clearPendingPublicPlanSave();
     vi.unstubAllGlobals();
   });
 
@@ -104,5 +109,55 @@ describe('LoginComponent', () => {
     createAndInit();
 
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  describe('public plan auto-save context banner', () => {
+    beforeEach(() => {
+      authService.loadCurrentUser.mockReturnValue(of(null));
+    });
+
+    it('shows banner when return_to targets public-plans results', () => {
+      queryParamMap.get.mockImplementation((key: string) =>
+        key === 'return_to' ? `${origin}/public-plans/results?planId=123` : null
+      );
+
+      createAndInit();
+
+      expect(fixture.nativeElement.querySelector('.login-context-banner')).toBeTruthy();
+    });
+
+    it('shows banner when pending public plan save exists without return_to', () => {
+      queryParamMap.get.mockReturnValue(null);
+      setPendingPublicPlanSave(99);
+
+      createAndInit();
+
+      expect(fixture.nativeElement.querySelector('.login-context-banner')).toBeTruthy();
+    });
+
+    it('hides banner on normal login without return_to or pending save', () => {
+      queryParamMap.get.mockReturnValue(null);
+
+      createAndInit();
+
+      expect(fixture.nativeElement.querySelector('.login-context-banner')).toBeNull();
+    });
+  });
+
+  it('renders reassurance and benefits with Google sign-in above benefits', () => {
+    authService.loadCurrentUser.mockReturnValue(of(null));
+    queryParamMap.get.mockReturnValue(null);
+
+    createAndInit();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const oauthForm = root.querySelector('.google-oauth-form');
+    const reassurance = root.querySelector('.login-reassurance');
+    const benefits = root.querySelector('.login-benefits');
+
+    expect(reassurance).toBeTruthy();
+    expect(benefits).toBeTruthy();
+    expect(oauthForm).toBeTruthy();
+    expect(oauthForm!.compareDocumentPosition(benefits!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

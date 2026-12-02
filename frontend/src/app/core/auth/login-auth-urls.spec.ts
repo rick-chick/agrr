@@ -8,7 +8,8 @@ import {
   navigateTargetFromReturnTo,
   oauthLocationForLogin,
   oauthReturnToUrl,
-  requiresAuthForDirectLanding
+  requiresAuthForDirectLanding,
+  shouldShowPublicPlanAutoSaveBanner
 } from './login-auth-urls';
 
 const origin = 'http://localhost:4200';
@@ -174,6 +175,34 @@ describe('login-auth-urls', () => {
     expect(buildMockLoginUrl('', 'researcher', loc)).toContain(
       '/auth/test/mock_login_as/researcher?return_to='
     );
+  });
+
+  describe('shouldShowPublicPlanAutoSaveBanner', () => {
+    it('returns true when hasPendingPublicPlanSave is true', () => {
+      expect(shouldShowPublicPlanAutoSaveBanner(null, true)).toBe(true);
+      expect(shouldShowPublicPlanAutoSaveBanner('https://agrr.net/', false)).toBe(false);
+    });
+
+    it('returns true for public-plans results return_to URLs', () => {
+      expect(
+        shouldShowPublicPlanAutoSaveBanner(
+          'https://agrr.net/public-plans/results?planId=42',
+          false
+        )
+      ).toBe(true);
+      expect(
+        shouldShowPublicPlanAutoSaveBanner('https://agrr.net/en/public-plans/results/', false)
+      ).toBe(true);
+    });
+
+    it('returns false for unrelated or unsafe return_to values', () => {
+      expect(shouldShowPublicPlanAutoSaveBanner('https://agrr.net/', false)).toBe(false);
+      expect(shouldShowPublicPlanAutoSaveBanner('/plans', false)).toBe(false);
+      expect(shouldShowPublicPlanAutoSaveBanner('javascript:alert(1)', false)).toBe(false);
+      expect(shouldShowPublicPlanAutoSaveBanner('not-a-url', false)).toBe(false);
+      expect(shouldShowPublicPlanAutoSaveBanner(null, false)).toBe(false);
+      expect(shouldShowPublicPlanAutoSaveBanner(undefined, false)).toBe(false);
+    });
   });
 
   describe('loginErrorMessageKey', () => {

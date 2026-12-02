@@ -412,6 +412,110 @@ describe('EntryScheduleDetailComponent', () => {
     expect(bounds?.yearLabel).toBe('2026');
   });
 
+  it('shows sign-in callout with login link when guest', async () => {
+    authUser = null;
+    getEntryScheduleCrop.mockReturnValue(
+      of({
+        farm: { id: 3, name: 'Farm', latitude: 35, longitude: 139, region: 'jp' },
+        crop: {
+          id: 7,
+          name: 'Tomato',
+          eligible: true,
+          sowing_summary: null,
+          transplant_summary: null,
+          entry_disclaimer: 'Disclaimer',
+          reason_summary: 'Summary',
+          labels: { sowing: 'Sow', transplanting: 'Transplant' },
+          sowing_windows: [],
+          transplant_windows: [],
+          reason_parts: {},
+          sowing_stage_id: null,
+          transplant_stage_id: null,
+          crop_stages: []
+        },
+        prediction: {}
+      })
+    );
+
+    Object.defineProperty(window, 'location', {
+      value: {
+        href: 'http://localhost:4200/entry-schedule/crop/7?farmId=3',
+        pathname: '/entry-schedule/crop/7',
+        origin: 'http://localhost:4200'
+      },
+      writable: true,
+      configurable: true
+    });
+
+    fixture = TestBed.createComponent(EntryScheduleDetailComponent);
+    translate.setTranslation('en', {
+      'entrySchedule.ctaPublicPlan': 'Create free plan with this crop',
+      'entrySchedule.signinCallout.lead': 'Sign in to save and track your plans.',
+      'entrySchedule.signinCallout.cta': 'Sign in'
+    });
+    translate.use('en');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const callout = fixture.nativeElement.querySelector('.es-detail-signin-callout');
+    expect(callout).toBeTruthy();
+    expect(callout.getAttribute('role')).toBe('region');
+
+    const loginLink = fixture.nativeElement.querySelector(
+      'a.es-detail-signin-link'
+    ) as HTMLAnchorElement;
+    expect(loginLink).toBeTruthy();
+    expect(loginLink.classList.contains('btn-secondary')).toBe(true);
+    expect(loginLink.getAttribute('href')).toContain('/login');
+    expect(loginLink.textContent?.trim()).toBe('Sign in');
+    expect(fixture.nativeElement.textContent).toContain('Sign in to save and track your plans.');
+  });
+
+  it('hides sign-in callout when user is logged in', async () => {
+    authUser = {
+      id: 1,
+      name: 'User',
+      email: 'user@example.com',
+      avatar_url: null,
+      admin: false
+    };
+    getEntryScheduleCrop.mockReturnValue(
+      of({
+        farm: { id: 3, name: 'Farm', latitude: 35, longitude: 139, region: 'jp' },
+        crop: {
+          id: 7,
+          name: 'Tomato',
+          eligible: true,
+          sowing_summary: null,
+          transplant_summary: null,
+          entry_disclaimer: 'Disclaimer',
+          reason_summary: 'Summary',
+          labels: { sowing: 'Sow', transplanting: 'Transplant' },
+          sowing_windows: [],
+          transplant_windows: [],
+          reason_parts: {},
+          sowing_stage_id: null,
+          transplant_stage_id: null,
+          crop_stages: []
+        },
+        prediction: {}
+      })
+    );
+
+    fixture = TestBed.createComponent(EntryScheduleDetailComponent);
+    translate.setTranslation('en', {
+      'entrySchedule.signinCallout.lead': 'Sign in to save and track your plans.',
+      'entrySchedule.signinCallout.cta': 'Sign in'
+    });
+    translate.use('en');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.es-detail-signin-callout')).toBeNull();
+  });
+
   it('shows crop setup link when user is logged in', async () => {
     authUser = {
       id: 1,

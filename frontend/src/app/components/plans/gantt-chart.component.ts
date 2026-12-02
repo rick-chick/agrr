@@ -652,6 +652,7 @@ export class GanttChartComponent
   private originalFieldIndex = -1;
   private cachedBarBg: SVGRectElement | null = null;
   private cachedLabel: SVGTextElement | null = null;
+  private cachedClipRect: SVGRectElement | null = null;
   private barWidth = 0;
   private barHeight = 0;
   private initialMouseSvgOffset = { x: 0, y: 0 };
@@ -1190,6 +1191,9 @@ export class GanttChartComponent
         barGroup.classList.add('dragging');
         this.cachedBarBg = barGroup.querySelector('.bar-bg') as SVGRectElement;
         this.cachedLabel = barGroup.querySelector('.bar-label') as SVGTextElement;
+        this.cachedClipRect = barGroup.querySelector(
+          `#bar-label-clip-${this.draggedCultivation.id} rect`
+        ) as SVGRectElement;
 
         if (this.cachedBarBg) {
           this.cachedBarBg.style.cursor = 'grabbing';
@@ -1261,6 +1265,8 @@ export class GanttChartComponent
         this.cachedLabel.setAttribute('x', label.x.toString());
         this.cachedLabel.setAttribute('y', label.y.toString());
       }
+
+      this.syncCachedBarLabelClipRect(dragPosition.barX, dragPosition.barY);
     }
 
     return justActivated;
@@ -1493,6 +1499,15 @@ export class GanttChartComponent
       this.cachedLabel.setAttribute('x', label.x.toString());
       this.cachedLabel.setAttribute('y', label.y.toString());
     }
+    this.syncCachedBarLabelClipRect(this.originalBarX, originalBarY);
+  }
+
+  private syncCachedBarLabelClipRect(barX: number, barY: number): void {
+    if (!this.cachedClipRect?.setAttribute) return;
+    this.cachedClipRect.setAttribute('x', barX.toString());
+    this.cachedClipRect.setAttribute('y', barY.toString());
+    this.cachedClipRect.setAttribute('width', this.barWidth.toString());
+    this.cachedClipRect.setAttribute('height', this.barHeight.toString());
   }
 
   private updateTrashDropzoneUi(clientX: number, clientY: number) {
@@ -1626,6 +1641,7 @@ export class GanttChartComponent
     // キャッシュをクリア
     this.cachedBarBg = null;
     this.cachedLabel = null;
+    this.cachedClipRect = null;
     this.lastTargetFieldIndex = -1;
     this.clearDragFieldContext();
   }

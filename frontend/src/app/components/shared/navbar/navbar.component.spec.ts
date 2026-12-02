@@ -58,6 +58,51 @@ describe('NavbarComponent', () => {
     expect(component.reportUrl).toBe(`${window.location.origin}/research/en/`);
   });
 
+  const baseUser = {
+    id: 1,
+    avatar_url: null as string | null,
+    admin: false,
+  };
+
+  function userNameSpan(): HTMLSpanElement {
+    return fixture.nativeElement.querySelector('.user-name') as HTMLSpanElement;
+  }
+
+  it('shows email local part and ignores user.name in the header', () => {
+    translate.setTranslation('en', {
+      nav: {
+        user_fallback: 'Account',
+        user_account_aria: 'Signed in account: {{email}}',
+      },
+    });
+    translate.use('en');
+
+    for (const name of [null, 'Should Not Show'] as const) {
+      component.user = { ...baseUser, name, email: 'alice@example.com' };
+      fixture.detectChanges();
+      const span = userNameSpan();
+      expect(span.textContent?.trim()).toBe('alice');
+      expect(span.getAttribute('title')).toBe('alice@example.com');
+      expect(span.getAttribute('aria-label')).toBe('Signed in account: alice@example.com');
+    }
+  });
+
+  it('shows nav.user_fallback when email is missing or not parseable', () => {
+    translate.setTranslation('en', {
+      nav: { user_fallback: 'Account' },
+    });
+    translate.use('en');
+
+    for (const email of [null, '', '   ', 'no-at-sign', '@domain.com', 'user@'] as const) {
+      component.user = { ...baseUser, name: 'Ignored', email };
+      fixture.detectChanges();
+      const span = userNameSpan();
+      expect(span.textContent?.trim()).toBe('Account');
+      expect(span.getAttribute('title')).toBeNull();
+      expect(span.getAttribute('aria-label')).toBeNull();
+    }
+  });
+
   it('maps developer mock user to locale-aware short label', () => {
     translate.setTranslation('en', {
       auth: { login: { dev_login_as_developer: 'Login as Developer' } },
@@ -117,6 +162,15 @@ describe('NavbarComponent', () => {
     fixture.detectChanges();
     expect(component.isPlanNavActive()).toBe(true);
     expect(component.isWorkLogNavActive()).toBe(false);
+  });
+
+  it('user-name CSS truncates long local parts without breaking layout', () => {
+    const cssPath = join(dirname(fileURLToPath(import.meta.url)), 'navbar.component.css');
+    const css = readFileSync(cssPath, 'utf8');
+    const block = css.match(/\.user-name\s*\{[^}]+\}/s)?.[0] ?? '';
+    expect(block).toContain('text-overflow: ellipsis');
+    expect(block).toContain('max-width: 12rem');
+    expect(block).toContain('overflow: hidden');
   });
 
   it('menu toggle CSS uses minimum touch target token', () => {
@@ -256,6 +310,32 @@ describe('NavbarComponent', () => {
     ) as HTMLAnchorElement;
     expect(link).toBeTruthy();
     expect(link.textContent?.trim()).toBe('Entry schedule');
+  });
+
+  it('renders sign-in link with primary and secondary labels when logged out', () => {
+    translate.setTranslation('ja', {
+      nav: {
+        sign_in: {
+          primary: '無料で始める',
+          secondary: 'ログイン'
+        }
+      }
+    });
+    translate.use('ja');
+    component.user = null;
+    component.loading = false;
+    component.sessionUnavailable = false;
+    component.databaseWarming = false;
+    fixture.detectChanges();
+
+    const link = fixture.nativeElement.querySelector(
+      'a.login-link--signup'
+    ) as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+    expect(link.getAttribute('href')).toContain('/login');
+    expect(link.querySelector('.login-link__primary')?.textContent?.trim()).toBe('無料で始める');
+    expect(link.querySelector('.login-link__secondary')?.textContent?.trim()).toBe('ログイン');
+    expect(link.querySelector('.login-link__divider')?.textContent?.trim()).toBe('/');
   });
 
   it('hides overdue badge when workLogOverdueCount is zero', () => {

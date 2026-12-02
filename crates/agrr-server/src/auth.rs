@@ -75,13 +75,8 @@ async fn start_google_oauth(
     };
 
     let client = google_oauth_client(&state)?;
-    let (auth_url, csrf) = client
-        .authorize_url(CsrfToken::new_random)
-        .add_scope(Scope::new("openid".into()))
-        .add_scope(Scope::new("email".into()))
-        .add_scope(Scope::new("profile".into()))
-        .url();
-    let jar = jar_with_oauth_csrf(jar, csrf.secret());
+    let (auth_url, csrf_secret) = build_google_authorize_url(&client);
+    let jar = jar_with_oauth_csrf(jar, &csrf_secret);
     Ok((jar, Redirect::temporary(auth_url.as_str())).into_response())
 }
 
@@ -160,12 +155,7 @@ async fn google_callback(
         }
     };
 
-    let info = GoogleOAuthUserInfo {
-        google_id: userinfo["id"].as_str().unwrap_or("").to_string(),
-        email: userinfo["email"].as_str().unwrap_or("").to_string(),
-        name: userinfo["name"].as_str().unwrap_or("").to_string(),
-        avatar_url: userinfo["picture"].as_str().map(|s| s.to_string()),
-    };
+    let info = extract_google_oauth_user_info(&userinfo);
 
     let gateway = AuthOmniauthSessionSqliteGateway::new(state.sqlite.clone());
     let result = gateway.process_google_callback(&info);
@@ -249,4 +239,70 @@ fn google_oauth_client(state: &AppState) -> Result<BasicClient, StatusCode> {
         Some(TokenUrl::new("https://oauth2.googleapis.com/token".into()).unwrap()),
     )
     .set_redirect_uri(RedirectUrl::new(redirect).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?))
+}
+
+fn build_google_authorize_url(client: &BasicClient) -> (url::Url, String) {
+    let (auth_url, csrf) = client
+        .authorize_url(CsrfToken::new_random)
+        .add_scope(Scope::new("openid".into()))
+        .add_scope(Scope::new("email".into()))
+        .url();
+    (auth_url, csrf.secret().to_string())
+}
+
+/// OAuth userinfo JSON から `google_id` と `email` のみを取り出す（name / picture は無視）。
+fn extract_google_oauth_user_info(userinfo: &serde_json::Value) -> GoogleOAuthUserInfo {
+    GoogleOAuthUserInfo {
+        google_id: userinfo["id"].as_str().unwrap_or("").to_string(),
+        email: userinfo["email"].as_str().unwrap_or("").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oauth2::{basic::BasicClient, AuthUrl, ClientId, RedirectUrl, TokenUrl};
+
+    fn test_oauth_client() -> BasicClient {
+        BasicClient::new(
+            ClientId::new("test-client-id".into()),
+            None,
+            AuthUrl::new("https://accounts.google.com/o/oauth2/v2/auth".into()).unwrap(),
+            Some(TokenUrl::new("https://oauth2.googleapis.com/token".into()).unwrap()),
+        )
+        .set_redirect_uri(RedirectUrl::new("http://localhost/auth/callback".into()).unwrap())
+    }
+
+    #[test]
+    fn build_google_authorize_url_scopes_openid_and_email_only() {
+        let client = test_oauth_client();
+        let (url, _csrf) = build_google_authorize_url(&client);
+        let query = url.query().unwrap_or("");
+        assert!(query.contains("scope="), "query: {query}");
+        let scope_param = query
+            .split('&')
+            .find(|p| p.starts_with("scope="))
+            .expect("scope param");
+        let scope_value = scope_param.trim_start_matches("scope=");
+        let scope_decoded = scope_value.replace('+', " ").replace("%20", " ");
+        assert!(scope_decoded.contains("openid"));
+        assert!(scope_decoded.contains("email"));
+        assert!(
+            !scope_decoded.contains("profile"),
+            "profile scope must not be requested: {scope_decoded}"
+        );
+    }
+
+    #[test]
+    fn extract_google_oauth_user_info_ignores_name_and_picture() {
+        let userinfo = serde_json::json!({
+            "id": "google-subject-123",
+            "email": "user@example.com",
+            "name": "Full Name",
+            "picture": "https://lh3.googleusercontent.com/photo"
+        });
+        let info = extract_google_oauth_user_info(&userinfo);
+        assert_eq!(info.google_id, "google-subject-123");
+        assert_eq!(info.email, "user@example.com");
+    }
 }

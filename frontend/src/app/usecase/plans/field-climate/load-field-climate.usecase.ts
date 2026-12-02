@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@angular/core';
+import { Inject, Injectable, Optional } from '@angular/core';
 import { apiErrorMessage } from '../../../core/api-error-message';
 import { forkJoin, of } from 'rxjs';
 import { ErrorDto } from '../../../domain/shared/error.dto';
@@ -32,13 +32,23 @@ export class LoadFieldClimateUseCase implements LoadFieldClimateInputPort {
     private readonly outputPort: LoadFieldClimateOutputPort,
     @Inject(FIELD_CLIMATE_GATEWAY)
     private readonly fieldClimateGateway: FieldClimateGateway,
-    @Inject(WORK_RECORD_GATEWAY)
-    private readonly workRecordGateway: WorkRecordGateway,
-    @Inject(PLAN_GATEWAY)
-    private readonly planGateway: PlanGateway
+    @Optional() @Inject(WORK_RECORD_GATEWAY)
+    private readonly workRecordGateway: WorkRecordGateway | null,
+    @Optional() @Inject(PLAN_GATEWAY)
+    private readonly planGateway: PlanGateway | null
   ) {}
 
   execute(dto: LoadFieldClimateInputDto): void {
+    if (dto.planId != null && (!this.workRecordGateway || !this.planGateway)) {
+      const errorDto: ErrorDto = {
+        message: apiErrorMessage(
+          new Error('work record and plan gateways are required when planId is set')
+        )
+      };
+      this.outputPort.onError(errorDto);
+      return;
+    }
+
     const request: FetchFieldClimateDataRequestDto = {
       fieldCultivationId: dto.fieldCultivationId,
       planType: dto.planType,
@@ -46,13 +56,16 @@ export class LoadFieldClimateUseCase implements LoadFieldClimateInputPort {
       displayEndDate: dto.displayEndDate
     };
 
+    const workRecordGateway = this.workRecordGateway;
+    const planGateway = this.planGateway;
+
     const workbench$ =
-      dto.planId != null
+      dto.planId != null && workRecordGateway != null && planGateway != null
         ? forkJoin({
-            workRecords: this.workRecordGateway.listWorkRecords(dto.planId, {
+            workRecords: workRecordGateway.listWorkRecords(dto.planId, {
               field_cultivation_id: dto.fieldCultivationId
             }),
-            taskSchedule: this.planGateway.getTaskSchedule(dto.planId, {
+            taskSchedule: planGateway.getTaskSchedule(dto.planId, {
               scope: 'plan',
               field_cultivation_id: dto.fieldCultivationId
             })

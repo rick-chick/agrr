@@ -1,0 +1,204 @@
+//! `GET /api/v1/daemon/wakeup` — keep CPU allocated until agrr daemon socket accepts connections.
+//!
+//! Single in-flight waiter; additional callers receive the same snapshot as `/api/v1/ready`.
+
+use agrr_adapters_agrr::{use_agrr_daemon_enabled, AgrrDaemonClient};
+use axum::{http::StatusCode, response::IntoResponse, Json};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+static WAKEUP_WAIT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WakeupConfig {
+    pub poll_interval: Duration,
+    pub max_wait: Duration,
+}
+
+impl WakeupConfig {
+    pub fn from_env() -> Self {
+        let max_wait_ms = std::env::var("AGRR_DAEMON_WAKEUP_MAX_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20_000);
+        let poll_ms = std::env::var("AGRR_DAEMON_WAKEUP_POLL_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100);
+        Self {
+            poll_interval: Duration::from_millis(poll_ms),
+            max_wait: Duration::from_millis(max_wait_ms),
+        }
+    }
+}
+
+fn daemon_ready_body(ready: bool) -> Value {
+    json!({
+        "status": if ready { "ok" } else { "daemon_unavailable" },
+        "daemon": { "ready": ready }
+    })
+}
+
+pub(crate) fn readiness_response(ready: bool) -> (StatusCode, Json<Value>) {
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(daemon_ready_body(ready)))
+}
+
+struct WakeupWaitGuard;
+
+impl WakeupWaitGuard {
+    fn try_acquire() -> Option<Self> {
+        if WAKEUP_WAIT_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            Some(Self)
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for WakeupWaitGuard {
+    fn drop(&mut self) {
+        WAKEUP_WAIT_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
+
+fn daemon_running() -> bool {
+    AgrrDaemonClient::from_env().daemon_running()
+}
+
+/// Poll until daemon accepts connections or `max_wait` elapses (tokio sleep only).
+pub(crate) async fn wait_for_daemon_socket(
+    config: WakeupConfig,
+    mut is_running: impl FnMut() -> bool,
+) -> bool {
+    if is_running() {
+        return true;
+    }
+    let deadline = Instant::now() + config.max_wait;
+    while Instant::now() < deadline {
+        tokio::time::sleep(config.poll_interval).await;
+        if is_running() {
+            return true;
+        }
+    }
+    false
+}
+
+pub async fn api_v1_daemon_wakeup() -> impl IntoResponse {
+    if !use_agrr_daemon_enabled() {
+        return readiness_response(true).into_response();
+    }
+
+    if daemon_running() {
+        return readiness_response(true).into_response();
+    }
+
+    if WAKEUP_WAIT_IN_PROGRESS.load(Ordering::Acquire) {
+        return readiness_response(daemon_running()).into_response();
+    }
+
+    let Some(_wait_guard) = WakeupWaitGuard::try_acquire() else {
+        return readiness_response(daemon_running()).into_response();
+    };
+
+    if daemon_running() {
+        return readiness_response(true).into_response();
+    }
+
+    let config = WakeupConfig::from_env();
+    let ready = wait_for_daemon_socket(config, || daemon_running()).await;
+    readiness_response(ready).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wait_for_daemon_socket_returns_true_when_already_running() {
+        let config = WakeupConfig {
+            poll_interval: Duration::from_millis(10),
+            max_wait: Duration::from_millis(50),
+        };
+        let mut calls = 0u32;
+        assert!(
+            wait_for_daemon_socket(config, || {
+                calls += 1;
+                true
+            })
+            .await
+        );
+        assert_eq!(1, calls);
+    }
+
+    #[tokio::test]
+    async fn wait_for_daemon_socket_times_out() {
+        let config = WakeupConfig {
+            poll_interval: Duration::from_millis(5),
+            max_wait: Duration::from_millis(25),
+        };
+        assert!(!wait_for_daemon_socket(config, || false).await);
+    }
+
+    #[tokio::test]
+    async fn wait_for_daemon_socket_eventually_succeeds() {
+        let config = WakeupConfig {
+            poll_interval: Duration::from_millis(5),
+            max_wait: Duration::from_millis(200),
+        };
+        let counter = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let c = counter.clone();
+        assert!(
+            wait_for_daemon_socket(config, move || {
+                let n = c.fetch_add(1, Ordering::AcqRel);
+                n >= 2
+            })
+            .await
+        );
+    }
+
+    #[test]
+    fn readiness_response_maps_ready_to_200_and_not_ready_to_503() {
+        let (ok_status, ok_json) = readiness_response(true);
+        assert_eq!(StatusCode::OK, ok_status);
+        assert_eq!(true, ok_json.0["daemon"]["ready"].as_bool().unwrap());
+
+        let (fail_status, fail_json) = readiness_response(false);
+        assert_eq!(StatusCode::SERVICE_UNAVAILABLE, fail_status);
+        assert_eq!(false, fail_json.0["daemon"]["ready"].as_bool().unwrap());
+    }
+
+    #[tokio::test]
+    async fn second_wakeup_while_first_waits_returns_snapshot_without_waiting() {
+        WAKEUP_WAIT_IN_PROGRESS.store(false, Ordering::Release);
+
+        let guard = WakeupWaitGuard::try_acquire().expect("first acquire");
+        assert!(WakeupWaitGuard::try_acquire().is_none());
+
+        let start = Instant::now();
+        let ready = daemon_running();
+        let _ = readiness_response(ready);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(50),
+            "snapshot path should not sleep, took {elapsed:?}"
+        );
+        drop(guard);
+    }
+
+    #[test]
+    fn wakeup_config_from_env_defaults() {
+        std::env::remove_var("AGRR_DAEMON_WAKEUP_MAX_MS");
+        std::env::remove_var("AGRR_DAEMON_WAKEUP_POLL_MS");
+        let config = WakeupConfig::from_env();
+        assert_eq!(Duration::from_millis(20_000), config.max_wait);
+        assert_eq!(Duration::from_millis(100), config.poll_interval);
+    }
+}

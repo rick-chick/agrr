@@ -13,8 +13,10 @@ import {
   loginErrorMessageKey,
   navigateTargetFromReturnTo,
   oauthLocationForLogin,
+  shouldShowPublicPlanAutoSaveBanner,
   type DevMockLoginUser
 } from '../../../core/auth/login-auth-urls';
+import { peekPendingPublicPlanSave } from '../../../services/public-plans/pending-public-plan-save';
 
 const DEV_MOCK_LOGIN_I18N: Record<DevMockLoginUser, string> = {
   developer: 'auth.login.dev_login_as_developer',
@@ -35,7 +37,12 @@ const DEV_MOCK_LOGIN_CSS: Record<DevMockLoginUser, string> = {
   template: `
     <section class="login">
       <h1>{{ 'auth.login.title' | translate }}</h1>
-      <p>{{ 'auth.login.subtitle' | translate }}</p>
+      <p class="login-subtitle">{{ 'auth.login.subtitle' | translate }}</p>
+      @if (showAutoSaveBanner) {
+        <aside class="login-context-banner" role="status">
+          <p>{{ 'auth.login.auto_save_banner' | translate }}</p>
+        </aside>
+      }
       @if (loginErrorMessageKey) {
         <div class="login-error-banner" role="alert">
           <p>{{ loginErrorMessageKey | translate }}</p>
@@ -46,6 +53,20 @@ const DEV_MOCK_LOGIN_CSS: Record<DevMockLoginUser, string> = {
           {{ 'auth.login.google_button' | translate }}
         </button>
       </form>
+      <ul class="login-reassurance" role="list">
+        <li>{{ 'auth.login.reassurance.free' | translate }}</li>
+        <li>{{ 'auth.login.reassurance.google_scopes' | translate }}</li>
+      </ul>
+      <section class="login-benefits" aria-labelledby="login-benefits-heading">
+        <h2 id="login-benefits-heading" class="login-benefits__title">
+          {{ 'auth.login.benefits.title' | translate }}
+        </h2>
+        <ul class="login-benefits__list" role="list">
+          <li>{{ 'auth.login.benefits.save' | translate }}</li>
+          <li>{{ 'auth.login.benefits.work' | translate }}</li>
+          <li>{{ 'auth.login.benefits.reschedule' | translate }}</li>
+        </ul>
+      </section>
 
       @if (showDevMockLogin) {
         <div class="dev-login-section">
@@ -77,6 +98,10 @@ export class LoginComponent implements OnInit, OnDestroy {
   protected readonly googleOAuthStartUrl = this.buildGoogleOAuthStartUrl();
   protected readonly loginErrorMessageKey = loginErrorMessageKey(
     this.route.snapshot.queryParamMap.get('error')
+  );
+  protected readonly showAutoSaveBanner = shouldShowPublicPlanAutoSaveBanner(
+    this.route.snapshot.queryParamMap.get('return_to'),
+    typeof window !== 'undefined' && peekPendingPublicPlanSave() !== null
   );
 
   ngOnInit(): void {

@@ -8,8 +8,6 @@ use rusqlite::params;
 pub struct GoogleOAuthUserInfo {
     pub google_id: String,
     pub email: String,
-    pub name: String,
-    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +40,7 @@ impl AuthOmniauthSessionSqliteGateway {
         &self,
         info: &GoogleOAuthUserInfo,
     ) -> OmniauthCallbackResult {
-        if info.google_id.is_empty() || info.email.is_empty() || info.name.is_empty() {
+        if info.google_id.is_empty() || info.email.is_empty() {
             return OmniauthCallbackResult {
                 status: OmniauthCallbackStatus::RecordInvalid,
                 user_id: None,
@@ -65,7 +63,7 @@ impl AuthOmniauthSessionSqliteGateway {
 
         let personal_org = PersonalOrganizationSqliteGateway::new(self.pool.clone());
         if personal_org
-            .ensure_personal_organization(user_id, &info.email, &info.name)
+            .ensure_personal_organization(user_id, &info.email, "")
             .is_err()
         {
             tracing::warn!(user_id, "failed to ensure personal organization after OAuth");
@@ -91,7 +89,6 @@ impl AuthOmniauthSessionSqliteGateway {
     }
 
     fn upsert_user(&self, info: &GoogleOAuthUserInfo) -> rusqlite::Result<i64> {
-        let avatar = info.avatar_url.as_deref().map(process_avatar_url);
         self.pool.with_write(|conn| {
             let existing: Option<i64> = conn
                 .query_row(
@@ -102,15 +99,15 @@ impl AuthOmniauthSessionSqliteGateway {
                 .ok();
             if let Some(id) = existing {
                 conn.execute(
-                    "UPDATE users SET email = ?1, name = ?2, avatar_url = ?3, updated_at = datetime('now') WHERE id = ?4",
-                    params![info.email.to_lowercase(), info.name, avatar, id],
+                    "UPDATE users SET email = ?1, name = NULL, avatar_url = NULL, updated_at = datetime('now') WHERE id = ?2",
+                    params![info.email.to_lowercase(), id],
                 )?;
                 return Ok(id);
             }
             conn.execute(
                 "INSERT INTO users (email, name, google_id, avatar_url, is_anonymous, admin, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, 0, 0, datetime('now'), datetime('now'))",
-                params![info.email.to_lowercase(), info.name, info.google_id, avatar],
+                 VALUES (?1, NULL, ?2, NULL, 0, 0, datetime('now'), datetime('now'))",
+                params![info.email.to_lowercase(), info.google_id],
             )?;
             Ok(conn.last_insert_rowid())
         })
@@ -124,7 +121,14 @@ mod tests {
     use crate::pool::SqlitePool;
 
     fn temp_pool() -> SqlitePool {
-        let dir = std::env::temp_dir().join(format!("agrr_auth_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "agrr_auth_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("auth.sqlite3");
         let pool = SqlitePool::new(path.to_str().unwrap());
@@ -143,12 +147,62 @@ mod tests {
                   user_id INTEGER NOT NULL,
                   expires_at TEXT NOT NULL,
                   created_at TEXT, updated_at TEXT
-                );",
+                );
+                CREATE TABLE organizations (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  name TEXT NOT NULL,
+                  slug TEXT NOT NULL UNIQUE,
+                  is_personal INTEGER NOT NULL DEFAULT 0,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                CREATE TABLE organization_memberships (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  organization_id INTEGER NOT NULL,
+                  user_id INTEGER NOT NULL,
+                  role TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  UNIQUE(organization_id, user_id)
+                );
+                CREATE TABLE farms (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE crops (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE fields (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE cultivation_plans (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE agricultural_tasks (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE fertilizes (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE interaction_rules (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE pests (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);
+                CREATE TABLE pesticides (id INTEGER PRIMARY KEY, user_id INTEGER, organization_id INTEGER);",
             )?;
             Ok(())
         })
         .unwrap();
         pool
+    }
+
+    fn user_name_and_avatar(pool: &SqlitePool, user_id: i64) -> (Option<String>, Option<String>) {
+        pool.with_write(|conn| {
+            conn.query_row(
+                "SELECT name, avatar_url FROM users WHERE id = ?1",
+                params![user_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .unwrap()
+    }
+
+    fn personal_org_count(pool: &SqlitePool, user_id: i64) -> i64 {
+        pool.with_write(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM organization_memberships m \
+                 INNER JOIN organizations o ON o.id = m.organization_id \
+                 WHERE m.user_id = ?1 AND o.is_personal = 1",
+                params![user_id],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
     }
 
     #[test]
@@ -158,23 +212,86 @@ mod tests {
         let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
             google_id: "gid".into(),
             email: "a@example.com".into(),
-            name: "Test".into(),
-            avatar_url: None,
         });
         assert_eq!(result.status, OmniauthCallbackStatus::Success);
         let sid = result.session_id.expect("session_id");
         let lookup = SessionLookupSqliteGateway::new(pool);
         assert!(lookup.find_active_by_session_id(&sid).unwrap().is_some());
     }
-}
 
-fn process_avatar_url(url: &str) -> Option<String> {
-    if url.is_empty() {
-        return None;
+    #[test]
+    fn process_google_callback_new_user_null_name_and_avatar_creates_personal_org() {
+        let pool = temp_pool();
+        let gateway = AuthOmniauthSessionSqliteGateway::new(pool.clone());
+        let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
+            google_id: "gid-new".into(),
+            email: "new@example.com".into(),
+        });
+        assert_eq!(result.status, OmniauthCallbackStatus::Success);
+        let user_id = result.user_id.expect("user_id");
+        let (name, avatar) = user_name_and_avatar(&pool, user_id);
+        assert!(name.is_none(), "name must be NULL");
+        assert!(avatar.is_none(), "avatar_url must be NULL");
+        assert_eq!(personal_org_count(&pool, user_id), 1);
+        let sid = result.session_id.expect("session_id");
+        let lookup = SessionLookupSqliteGateway::new(pool);
+        assert!(lookup.find_active_by_session_id(&sid).unwrap().is_some());
     }
-    if let Some(rest) = url.strip_prefix("/assets/") {
-        Some(rest.to_string())
-    } else {
-        Some(url.to_string())
+
+    #[test]
+    fn process_google_callback_relogin_clears_stale_name_and_avatar() {
+        let pool = temp_pool();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO users (email, name, google_id, avatar_url, is_anonymous, admin, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, 0, 0, datetime('now'), datetime('now'))",
+                params![
+                    "old@example.com",
+                    "Old Name",
+                    "gid-existing",
+                    "/assets/old-avatar.png"
+                ],
+            )
+        })
+        .unwrap();
+
+        let gateway = AuthOmniauthSessionSqliteGateway::new(pool.clone());
+        let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
+            google_id: "gid-existing".into(),
+            email: "updated@example.com".into(),
+        });
+        assert_eq!(result.status, OmniauthCallbackStatus::Success);
+        let user_id = result.user_id.expect("user_id");
+        let email: String = pool
+            .with_write(|conn| {
+                conn.query_row(
+                    "SELECT email FROM users WHERE id = ?1",
+                    params![user_id],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(email, "updated@example.com");
+        let (name, avatar) = user_name_and_avatar(&pool, user_id);
+        assert!(name.is_none(), "name must be cleared to NULL");
+        assert!(avatar.is_none(), "avatar_url must be cleared to NULL");
+    }
+
+    #[test]
+    fn process_google_callback_record_invalid_when_google_id_or_email_empty() {
+        let pool = temp_pool();
+        let gateway = AuthOmniauthSessionSqliteGateway::new(pool);
+
+        for (google_id, email) in [("", "a@example.com"), ("gid", ""), ("", "")] {
+            let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
+                google_id: google_id.into(),
+                email: email.into(),
+            });
+            assert_eq!(
+                result.status,
+                OmniauthCallbackStatus::RecordInvalid,
+                "google_id={google_id:?} email={email:?}"
+            );
+        }
     }
 }

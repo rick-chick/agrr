@@ -100,7 +100,18 @@ const initialControl: PublicPlanResultsViewState = {
         } @else if (control.data) {
           <div class="public-plan-results__body plan-detail-surface">
             <app-plan-gantt-climate-shell [data]="control.data" [planType]="planType">
-              @if (auth.user()) {
+              @if (!auth.user()) {
+                <div ganttActionPrefix class="public-plan-results__gantt-prefix">
+                  <button
+                    type="button"
+                    class="btn btn-primary public-plan-results__gantt-save-cta"
+                    [attr.title]="'public_plans.results.gantt_save.hint' | translate"
+                    (click)="savePlan()"
+                  >
+                    {{ 'public_plans.results.gantt_save.cta' | translate }}
+                  </button>
+                </div>
+              } @else {
                 <div ganttActionPrefix class="public-plan-results__gantt-prefix">
                   <a [routerLink]="['/plans']" class="btn btn-white">
                     {{ 'public_plans.results.view_my_plans' | translate }}
@@ -110,16 +121,23 @@ const initialControl: PublicPlanResultsViewState = {
             </app-plan-gantt-climate-shell>
           </div>
 
-          <app-public-plan-results-next-steps
-            [isLoggedIn]="auth.user() !== null"
-            [savedPrivatePlanId]="control.savedPrivatePlanId"
-            [loginReturnTo]="loginReturnTo"
-            (saveRequest)="savePlan()"
-          />
+          @if (auth.user()) {
+            <app-public-plan-results-next-steps
+              [isLoggedIn]="true"
+              [savedPrivatePlanId]="control.savedPrivatePlanId"
+              (saveRequest)="savePlan()"
+            />
 
-          <app-public-plan-private-value-preview
-            [isLoggedIn]="auth.user() !== null"
-          />
+            <app-public-plan-private-value-preview [isLoggedIn]="true" />
+          } @else {
+            <app-public-plan-private-value-preview [isLoggedIn]="false" />
+
+            <app-public-plan-results-next-steps
+              [isLoggedIn]="false"
+              [savedPrivatePlanId]="control.savedPrivatePlanId"
+              (saveRequest)="savePlan()"
+            />
+          }
         }
       </div>
     </div>
@@ -146,10 +164,6 @@ export class PublicPlanResultsComponent implements PublicPlanResultsView, OnInit
   protected readonly auth = inject(AuthService);
 
   readonly planType: 'private' | 'public' = 'public';
-
-  get loginReturnTo(): string {
-    return typeof window !== 'undefined' ? window.location.href : '';
-  }
 
   get contextCrumbs(): MasterContextCrumb[] {
     return [

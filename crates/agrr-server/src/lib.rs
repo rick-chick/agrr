@@ -26,6 +26,7 @@ pub mod cable_subscription_auth;
 pub mod contact_message_rate_limit;
 pub mod contact_message_turnstile;
 pub mod contact_messages;
+pub mod daemon_wakeup;
 pub mod cultivation_plans;
 pub mod cultivation_plans_mutations;
 pub mod deletion_undo;

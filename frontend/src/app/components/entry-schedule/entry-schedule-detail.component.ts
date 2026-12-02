@@ -30,6 +30,7 @@ import { Farm } from '../../domain/farms/farm';
 import { displayEntryScheduleFarmName } from './entry-schedule-farm-display';
 import { BackendWarmupLoadingComponent } from '../shared/backend-warmup-loading/backend-warmup-loading.component';
 import { formatIsoDateTimeForDisplay } from '../../core/format-display-date';
+import { loginReturnQueryForLocation } from '../../core/auth/login-auth-urls';
 
 const initialControl: EntryScheduleDetailViewState = {
   loading: true,
@@ -249,6 +250,24 @@ const initialControl: EntryScheduleDetailViewState = {
                   </a>
                 }
               </div>
+              @if (!isLoggedIn()) {
+                <div
+                  class="es-detail-signin-callout"
+                  role="region"
+                  [attr.aria-label]="'entrySchedule.signinCallout.cta' | translate"
+                >
+                  <p class="es-detail-signin-callout__lead">
+                    {{ 'entrySchedule.signinCallout.lead' | translate }}
+                  </p>
+                  <a
+                    class="btn btn-secondary es-detail-signin-link"
+                    routerLink="/login"
+                    [queryParams]="loginReturnQuery"
+                  >
+                    {{ 'entrySchedule.signinCallout.cta' | translate }}
+                  </a>
+                </div>
+              }
             </section>
           </section>
         }
@@ -293,8 +312,24 @@ const initialControl: EntryScheduleDetailViewState = {
       .es-detail-cta-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.75rem;
-        margin-top: 0.5rem;
+        gap: var(--space-3);
+        margin-top: var(--space-2);
+      }
+      .es-detail-signin-callout {
+        margin-top: var(--space-3);
+        padding: var(--space-3) var(--space-4);
+        background: var(--color-surface-alt);
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--color-border-subtle);
+      }
+      .es-detail-signin-callout__lead {
+        margin: 0 0 var(--space-2);
+        font-size: var(--font-size-sm);
+        color: var(--color-text-secondary);
+        line-height: var(--line-height-relaxed);
+      }
+      .es-detail-signin-link {
+        margin-top: var(--space-1);
       }
     `
   ]
@@ -434,6 +469,17 @@ export class EntryScheduleDetailComponent implements EntryScheduleDetailView, On
 
   isLoggedIn(): boolean {
     return this.auth.user() != null;
+  }
+
+  get loginReturnQuery(): { return_to?: string } {
+    if (typeof window === 'undefined') {
+      return {};
+    }
+    return loginReturnQueryForLocation({
+      href: window.location.href || `${window.location.origin}/`,
+      pathname: window.location.pathname ?? '',
+      origin: window.location.origin
+    });
   }
 
   startPublicPlanWithCrop(): void {

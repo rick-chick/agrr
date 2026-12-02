@@ -17,6 +17,13 @@ function getNested(obj: JsonRecord, path: string): unknown {
 const AUTH_LOGIN_KEYS = [
   'auth.login.title',
   'auth.login.subtitle',
+  'auth.login.auto_save_banner',
+  'auth.login.reassurance.free',
+  'auth.login.reassurance.google_scopes',
+  'auth.login.benefits.title',
+  'auth.login.benefits.save',
+  'auth.login.benefits.work',
+  'auth.login.benefits.reschedule',
   'auth.login.google_button',
   'auth.login.dev_login_title',
   'auth.login.dev_login_as_developer',
@@ -32,7 +39,11 @@ const AUTH_LOGIN_KEYS = [
 ] as const;
 
 /** in locale must not reuse English copy for these keys (visual-review #7). */
-const IN_LOCALE_MUST_DIFFER_FROM_EN = ['auth.login.subtitle', 'auth.login.dev_login_note'] as const;
+const IN_LOCALE_MUST_DIFFER_FROM_EN = [
+  'auth.login.subtitle',
+  'auth.login.auto_save_banner',
+  'auth.login.dev_login_note'
+] as const;
 
 const locales: { name: string; catalog: JsonRecord }[] = [
   { name: 'ja', catalog: ja as JsonRecord },
@@ -60,4 +71,20 @@ describe('auth.login i18n catalog', () => {
       expect(inValue, `${key} must not match en.json`).not.toBe(enValue);
     }
   });
+
+  const DISALLOWED_NAME_PROFILE = {
+    ja: /氏名|プロフィール/,
+    en: /\bname\b|\bprofile\b/i,
+    in: /नाम|प्रोफ़ाइल|प्रोफाइल/,
+  } as const;
+
+  for (const { name, catalog } of locales) {
+    it(`${name}: google_scopes describes email-only (no name/profile)`, () => {
+      const value = getNested(catalog, 'auth.login.reassurance.google_scopes') as string;
+      expect(value).toMatch(/メール|email|ईमेल/i);
+      expect(value, `must not mention name/profile in ${name}`).not.toMatch(
+        DISALLOWED_NAME_PROFILE[name as keyof typeof DISALLOWED_NAME_PROFILE],
+      );
+    });
+  }
 });

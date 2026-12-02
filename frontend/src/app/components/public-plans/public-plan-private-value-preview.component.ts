@@ -1,4 +1,4 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, OnChanges, SimpleChanges } from '@angular/core';
 import { TranslateModule } from '@ngx-translate/core';
 
 export interface PublicPlanPrivateValueFeature {
@@ -34,7 +34,11 @@ export function buildPublicPlanPrivateValueFeatures(): PublicPlanPrivateValueFea
   standalone: true,
   imports: [TranslateModule],
   template: `
-    <details class="public-plan-private-value-preview">
+    <details
+      class="public-plan-private-value-preview"
+      [open]="isOpen"
+      (toggle)="onToggle($event)"
+    >
       <summary class="public-plan-private-value-preview__summary">
         {{
           (isLoggedIn
@@ -64,8 +68,20 @@ export function buildPublicPlanPrivateValueFeatures(): PublicPlanPrivateValueFea
   `,
   styleUrls: ['./public-plan-private-value-preview.component.css']
 })
-export class PublicPlanPrivateValuePreviewComponent {
+export class PublicPlanPrivateValuePreviewComponent implements OnChanges {
   @Input() isLoggedIn = false;
 
+  isOpen = !this.isLoggedIn;
+
   readonly features = buildPublicPlanPrivateValueFeatures();
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['isLoggedIn']) {
+      this.isOpen = !this.isLoggedIn;
+    }
+  }
+
+  onToggle(event: Event): void {
+    this.isOpen = (event.target as HTMLDetailsElement).open;
+  }
 }

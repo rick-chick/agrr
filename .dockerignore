@@ -83,3 +83,6 @@ temp/
 
 # Build outputs (generated in container)
 app/assets/builds/
+target/
+frontend/dist/
+frontend/.angular/

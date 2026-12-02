@@ -1,4 +1,6 @@
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { Component, OnDestroy, OnInit, inject, PLATFORM_ID } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { filter, Subscription, take } from 'rxjs';
@@ -21,6 +23,8 @@ import {
   NavOverdueBadgePresenter
 } from './usecase/nav/nav-overdue-badge.providers';
 import { AppFatalErrorService } from './core/errors/app-fatal-error.service';
+import { getApiBaseUrl } from './core/api-base-url';
+import { pingDaemonWakeup } from './core/daemon-warmup/ping-daemon-wakeup';
 import { ErrorFallbackComponent } from './components/shared/error-fallback/error-fallback.component';
 
 @Component({
@@ -52,6 +56,8 @@ export class App implements OnInit, OnDestroy {
   private readonly navOverdueBadgePresenter = inject(NavOverdueBadgePresenter);
   private readonly loadNavOverdueBadgeUseCase = inject(LoadNavOverdueBadgeUseCase);
   private readonly fatalErrorService = inject(AppFatalErrorService);
+  private readonly http = inject(HttpClient);
+  private readonly platformId = inject(PLATFORM_ID);
   private routerSubscription?: Subscription;
   private langChangeSubscription?: Subscription;
 
@@ -89,6 +95,10 @@ export class App implements OnInit, OnDestroy {
     });
 
     this.googleAnalytics.applyStoredConsent();
+
+    if (isPlatformBrowser(this.platformId)) {
+      pingDaemonWakeup(this.http, getApiBaseUrl());
+    }
 
     this.authService
       .loadCurrentUser()

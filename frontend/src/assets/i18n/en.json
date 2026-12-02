@@ -374,7 +374,13 @@
     "privacy": "Privacy Policy",
     "terms": "Terms of Service",
     "login": "Login",
+    "sign_in": {
+      "primary": "Start free",
+      "secondary": "Sign in"
+    },
     "logout": "Logout",
+    "user_fallback": "Account",
+    "user_account_aria": "Signed in account: {{email}}",
     "api_keys": "API Keys",
     "account": "Account & Data",
     "admin": "Admin",
@@ -442,6 +448,26 @@
           "title": "Growth Prediction",
           "description": "Predict crop growth stages using Growing Degree Days (GDD)."
         }
+      },
+      "account": {
+        "title": "What you can do with a free account",
+        "lead": "Save your trial plan and continue seamlessly with field management, work logs, and weather-aware adjustments.",
+        "benefits": {
+          "farms": {
+            "title": "Manage your own fields & crops",
+            "description": "Register your field sizes and crops to review and refine plans across seasons."
+          },
+          "work": {
+            "title": "Track task schedules & work logs",
+            "description": "Check scheduled tasks from your plan and compare actual work logs against GDD progress."
+          },
+          "reschedule": {
+            "title": "Weather-aware reschedule proposals",
+            "description": "Preview schedule adjustments when weather shifts and apply them to your plan."
+          }
+        },
+        "cta": "Start free with Google",
+        "cta_logged_in": "Open My Plans"
       }
     }
   },
@@ -1138,6 +1164,10 @@
       "gantt": {
         "title": "Cultivation Schedule",
         "month_format": "Month {{month}}"
+      },
+      "gantt_save": {
+        "cta": "Save this plan for free",
+        "hint": "Automatically saved to My Plans after sign-in"
       },
       "crop_palette": {
         "title": "Add Crops",
@@ -3868,8 +3898,19 @@
       "admin_required": "Admin access required."
     },
     "login": {
-      "title": "Login - AGRR (Agriculture Resource and Rotation planner)",
-      "subtitle": "Agriculture Resource and Rotation planner",
+      "title": "Start AGRR for free",
+      "subtitle": "Sign in quickly with your Google account (free to use)",
+      "auto_save_banner": "After signing in, your public plan will be automatically saved to My Plans.",
+      "reassurance": {
+        "free": "Free to get started with no setup or monthly fee.",
+        "google_scopes": "We only read your email address from Google."
+      },
+      "benefits": {
+        "title": "What you unlock after signing in",
+        "save": "Save and edit cultivation plans in My Plans anytime",
+        "work": "Manage task schedules and log farm work with GDD comparison",
+        "reschedule": "Get weather-aware rescheduling proposals for your plans"
+      },
       "google_button": "Sign in with Google",
       "oauth_not_configured_title": "Google OAuth is not configured",
       "oauth_not_configured_description": "Please contact the administrator.",
@@ -4030,7 +4071,7 @@
         "title": "1. Information We Collect",
         "intro": "The Service may collect the following information:",
         "items": [
-          "Information obtained through Google OAuth authentication (email address, name, profile picture)",
+          "Information obtained through Google OAuth authentication (email address)",
           "Field information, crop information, and cultivation plan data entered by users",
           "Access logs, IP addresses, browser information",
           "Information collected through cookies and similar technologies"
@@ -4283,6 +4324,10 @@
     "ctaSectionTitle": "Next steps",
     "ctaPublicPlan": "Create a free plan with this crop",
     "ctaCropSetup": "Improve crop master data",
+    "signinCallout": {
+      "lead": "Save with a free account to manage your fields, log farm work, and reschedule with weather changes.",
+      "cta": "Start free / Sign in"
+    },
     "steps": {
       "farm": "Farm",
       "crop": "Crop"

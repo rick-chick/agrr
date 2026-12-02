@@ -49,13 +49,13 @@ export interface PublicPlanResultsNextStep {
               }}</span>
             } @else if (step.stepKey === 'save') {
               @if (!isLoggedIn) {
-                <a
+                <button
+                  type="button"
                   class="btn btn-primary public-plan-results-next-steps__cta"
-                  [routerLink]="['/login']"
-                  [queryParams]="loginQueryParams"
+                  (click)="saveRequest.emit()"
                 >
                   {{ 'public_plans.results.next_steps.cta.login_save' | translate }}
-                </a>
+                </button>
               } @else {
                 <button
                   type="button"
@@ -91,12 +91,7 @@ export interface PublicPlanResultsNextStep {
 export class PublicPlanResultsNextStepsComponent {
   @Input({ required: true }) isLoggedIn!: boolean;
   @Input() savedPrivatePlanId: number | null = null;
-  @Input() loginReturnTo = '';
   @Output() readonly saveRequest = new EventEmitter<void>();
-
-  get loginQueryParams(): { return_to: string } | undefined {
-    return this.loginReturnTo ? { return_to: this.loginReturnTo } : undefined;
-  }
 
   get steps(): PublicPlanResultsNextStep[] {
     return buildPublicPlanResultsNextSteps(this.savedPrivatePlanId);

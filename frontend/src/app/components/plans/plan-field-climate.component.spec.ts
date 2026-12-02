@@ -10,7 +10,10 @@ import { LoadFieldClimateInputDto } from '../../usecase/plans/field-climate/load
 import { LoadFieldClimateUseCase } from '../../usecase/plans/field-climate/load-field-climate.usecase';
 import { PlanFieldClimatePresenter } from '../../adapters/plans/plan-field-climate.presenter';
 import { PlanFieldClimateComponent } from './plan-field-climate.component';
-import { PLAN_FIELD_CLIMATE_API_PROVIDERS } from '../../usecase/plans/plan-field-climate.providers';
+import {
+  PLAN_FIELD_CLIMATE_API_PROVIDERS,
+  PLAN_FIELD_CLIMATE_DEMO_PROVIDERS
+} from '../../usecase/plans/plan-field-climate.providers';
 
 vi.mock('chart.js/auto', () => ({
   default: vi.fn().mockImplementation(() => ({
@@ -333,5 +336,47 @@ describe('PlanFieldClimateComponent (template)', () => {
     await flushChartMicrotasks();
 
     expect(fixture.nativeElement.querySelector('.plan-field-climate__task-schedule-link')).toBeNull();
+  });
+});
+
+describe('PlanFieldClimateComponent (landing demo providers)', () => {
+  let fixture: ComponentFixture<PlanFieldClimateComponent>;
+  let component: PlanFieldClimateComponent;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [PlanFieldClimateComponent, TranslateModule.forRoot()],
+      providers: [...PLAN_FIELD_CLIMATE_DEMO_PROVIDERS, provideRouter([])]
+    })
+      .overrideComponent(PlanFieldClimateComponent, { set: { providers: [] } })
+      .compileComponents();
+
+    fixture = TestBed.createComponent(PlanFieldClimateComponent);
+    component = fixture.componentInstance;
+    stubChartLifecycle(component);
+    fixture.componentRef.setInput('planType', 'demo');
+    fixture.componentRef.setInput('planId', null);
+    fixture.detectChanges();
+    fixture.componentRef.setInput('fieldCultivationId', 501);
+    fixture.detectChanges();
+  });
+
+  afterEach(async () => {
+    await flushChartMicrotasks();
+    stubChartLifecycle(component);
+    fixture?.destroy();
+  });
+
+  it('loads demo climate and shows the temperature chart region', async () => {
+    await fixture.whenStable();
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    fixture.detectChanges();
+    await flushChartMicrotasks();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.plan-field-climate__error')).toBeNull();
+    const temperatureCard = root.querySelector('.plan-field-climate__chart-card--temperature');
+    expect(temperatureCard).toBeTruthy();
+    expect(temperatureCard?.querySelector('canvas')).toBeTruthy();
   });
 });

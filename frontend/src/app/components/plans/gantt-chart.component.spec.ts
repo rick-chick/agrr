@@ -559,6 +559,42 @@ describe('GanttChartComponent', () => {
       adjustSpy.mockRestore();
     });
 
+    it('keeps bar label clip rect aligned with the bar while dragging', () => {
+      component.isMobileLayout = false;
+      fixture.detectChanges();
+
+      vi.spyOn(component as any, 'screenToSVGCoords').mockImplementation(
+        (screenX: number, screenY: number) => ({ x: screenX, y: screenY })
+      );
+
+      const barBg = fixture.nativeElement.querySelector(
+        `g.cultivation-bar[data-id="${cultivation.id}"] .bar-bg`
+      ) as SVGRectElement;
+      expect(barBg).toBeTruthy();
+
+      const startX = 220;
+      const startY = 180;
+      component['onPointerDown'](
+        new PointerEvent('pointerdown', { clientX: startX, clientY: startY, pointerId: 1, button: 0 }),
+        cultivation
+      );
+      component['onPointerMove'](
+        new PointerEvent('pointermove', { clientX: startX + 40, clientY: startY + 5, pointerId: 1 })
+      );
+
+      expect(component['isDragging']).toBe(true);
+
+      const clipRect = fixture.nativeElement.querySelector(
+        `#bar-label-clip-${cultivation.id} rect`
+      ) as SVGRectElement;
+      expect(clipRect).toBeTruthy();
+
+      expect(clipRect.getAttribute('x')).toBe(barBg.getAttribute('x'));
+      expect(clipRect.getAttribute('y')).toBe(barBg.getAttribute('y'));
+      expect(clipRect.getAttribute('width')).toBe(barBg.getAttribute('width'));
+      expect(clipRect.getAttribute('height')).toBe(barBg.getAttribute('height'));
+    });
+
     it('calls confirmRemoveCultivation when pointerup ends over trash', () => {
       component.trashDropzone = {
         nativeElement: {
