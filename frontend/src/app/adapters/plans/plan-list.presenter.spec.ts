@@ -30,7 +30,10 @@ describe('PlanListPresenter', () => {
           warmupMessageKey: null,
           plans: [],
           pendingUndoToast: null,
-          pendingErrorFlash: null
+          pendingErrorFlash: null,
+          pendingSuccessFlash: null,
+          pendingNavigation: null,
+          savingPublicPlan: false
         };
       },
       set control(value: PlanListViewState) {
@@ -82,7 +85,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: [],
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       lastControl = initialControl;
 
@@ -107,7 +113,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: [],
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       lastControl = initialControl;
 
@@ -139,7 +148,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: initialPlans,
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       lastControl = initialControl;
 
@@ -151,6 +163,29 @@ describe('PlanListPresenter', () => {
       expect(lastControl).not.toBeNull();
       expect(lastControl!.error).toBeNull();
       expect(lastControl!.plans).toEqual(initialPlans);
+    });
+  });
+
+  describe('SavePublicPlanOutputPort', () => {
+    it('queues success flash and navigation on save present', () => {
+      lastControl = {
+        loading: false,
+        error: null,
+        errorIsWarmup: false,
+        warmupMessageKey: null,
+        plans: [],
+        pendingUndoToast: null,
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: true
+      };
+
+      presenter.present({ message: 'Saved', cultivation_plan_id: 42 });
+
+      expect(lastControl!.savingPublicPlan).toBe(false);
+      expect(lastControl!.pendingSuccessFlash).toEqual({ type: 'success', text: 'Saved' });
+      expect(lastControl!.pendingNavigation).toEqual({ commands: ['/plans', 42] });
     });
   });
 
@@ -179,7 +214,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: initialPlans,
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
 
       const dto: DeletePlanSuccessDto = { deletedPlanId: 1 };
@@ -216,7 +254,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: initialPlans,
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
 
       const undoResponse: DeletionUndoResponse = {
@@ -268,7 +309,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: initialPlans,
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
 
       const dto: DeletePlanSuccessDto = {
@@ -299,7 +343,10 @@ describe('PlanListPresenter', () => {
         warmupMessageKey: null,
         plans: initialPlans,
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
 
       const undoResponse: DeletionUndoResponse = {

@@ -60,9 +60,17 @@ describe('LoginComponent', () => {
     fixture.detectChanges();
   }
 
-  it('redirects logged-in user to / when return_to is absent', () => {
+  it('redirects logged-in user to /plans when return_to is absent', () => {
     createAndInit();
-    expect(router.navigateByUrl).toHaveBeenCalledWith('/', { replaceUrl: true });
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/plans', { replaceUrl: true });
+  });
+
+  it('renders Google branded sign-in button', () => {
+    authService.loadCurrentUser.mockReturnValue(of(null));
+    queryParamMap.get.mockReturnValue(null);
+    createAndInit();
+    expect(fixture.nativeElement.querySelector('.login-button--google')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.login-button__google-icon')).toBeTruthy();
   });
 
   it('redirects logged-in user using return_to query', () => {

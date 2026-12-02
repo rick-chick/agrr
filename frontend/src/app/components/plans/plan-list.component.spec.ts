@@ -12,16 +12,20 @@ import { PLAN_GATEWAY } from '../../usecase/plans/plan-gateway';
 import { PlanListViewState } from './plan-list.view';
 import { PlanListPlan } from '../../domain/plans/plan-list-plan';
 import { PublicPlanStore } from '../../services/public-plans/public-plan-store.service';
+import { SavePublicPlanUseCase } from '../../usecase/public-plans/save-public-plan.usecase';
+import { SAVE_PUBLIC_PLAN_OUTPUT_PORT } from '../../usecase/public-plans/save-public-plan.output-port';
 import { BACKEND_WARMUP_I18N } from '../../core/backend-warmup/backend-warmup';
+import { clearPendingPublicPlanSave } from '../../services/public-plans/pending-public-plan-save';
 
 describe('PlanListComponent', () => {
   let component: PlanListComponent;
   let fixture: ComponentFixture<PlanListComponent>;
   let loadUseCase: { execute: ReturnType<typeof vi.fn> };
   let deleteUseCase: { execute: ReturnType<typeof vi.fn> };
+  let savePublicPlanUseCase: { execute: ReturnType<typeof vi.fn> };
   let presenter: { setView: ReturnType<typeof vi.fn> };
   let cdr: { markForCheck: ReturnType<typeof vi.fn> };
-  let publicPlanStore: { state: { planId: number | null } };
+  let publicPlanStore: { state: { planId: number | null }; reset: ReturnType<typeof vi.fn> };
 
   const renderPlans = async (plans: PlanListPlan[]) => {
     const loadSpy = vi.spyOn(component, 'load').mockImplementation(() => {});
@@ -33,7 +37,10 @@ describe('PlanListComponent', () => {
         warmupMessageKey: null,
         plans,
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -49,9 +56,11 @@ describe('PlanListComponent', () => {
 
     loadUseCase = { execute: vi.fn() };
     deleteUseCase = { execute: vi.fn() };
+    savePublicPlanUseCase = { execute: vi.fn() };
     presenter = { setView: vi.fn() };
     cdr = { markForCheck: vi.fn() };
-    publicPlanStore = { state: { planId: null } };
+    publicPlanStore = { state: { planId: null }, reset: vi.fn() };
+    clearPendingPublicPlanSave();
 
     await TestBed.configureTestingModule({
       imports: [PlanListComponent, TranslateModule.forRoot()],
@@ -62,9 +71,11 @@ describe('PlanListComponent', () => {
           providers: [
             { provide: LoadPlanListUseCase, useValue: loadUseCase },
             { provide: DeletePlanUseCase, useValue: deleteUseCase },
+            { provide: SavePublicPlanUseCase, useValue: savePublicPlanUseCase },
             { provide: PlanListPresenter, useValue: presenter },
             { provide: LOAD_PLAN_LIST_OUTPUT_PORT, useValue: presenter },
             { provide: DELETE_PLAN_OUTPUT_PORT, useValue: presenter },
+            { provide: SAVE_PUBLIC_PLAN_OUTPUT_PORT, useValue: presenter },
             { provide: PLAN_GATEWAY, useValue: {} },
             { provide: PublicPlanStore, useValue: publicPlanStore }
           ]
@@ -105,6 +116,11 @@ describe('PlanListComponent', () => {
     Object.defineProperty(component, 'cdr', { value: cdr });
   });
 
+  afterEach(() => {
+    clearPendingPublicPlanSave();
+    publicPlanStore.state.planId = null;
+  });
+
   const planWithGap = (
     overrides: Partial<PlanListPlan> = {}
   ): PlanListPlan => ({
@@ -126,7 +142,10 @@ describe('PlanListComponent', () => {
       warmupMessageKey: null,
       plans: [],
       pendingUndoToast: null,
-      pendingErrorFlash: null
+      pendingErrorFlash: null,
+      pendingSuccessFlash: null,
+      pendingNavigation: null,
+      savingPublicPlan: false
     };
     component.control = state;
     expect(component.control).toEqual(state);
@@ -148,7 +167,10 @@ describe('PlanListComponent', () => {
       warmupMessageKey: null,
       plans: [],
       pendingUndoToast: null,
-      pendingErrorFlash: null
+      pendingErrorFlash: null,
+      pendingSuccessFlash: null,
+      pendingNavigation: null,
+      savingPublicPlan: false
     };
     component.control = state;
     expect(cdr.markForCheck).toHaveBeenCalled();
@@ -213,7 +235,10 @@ describe('PlanListComponent', () => {
         warmupMessageKey: null,
         plans: [planWithGap()],
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -480,7 +505,10 @@ describe('PlanListComponent', () => {
         warmupMessageKey: null,
         plans: [],
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -502,7 +530,10 @@ describe('PlanListComponent', () => {
         warmupMessageKey: BACKEND_WARMUP_I18N.database,
         plans: [],
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -525,7 +556,10 @@ describe('PlanListComponent', () => {
         warmupMessageKey: null,
         plans: [],
         pendingUndoToast: null,
-        pendingErrorFlash: null
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: false
       };
       fixture.detectChanges();
       await fixture.whenStable();
