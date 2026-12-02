@@ -41,6 +41,7 @@ use support::{
     seed_public_cultivation_plan,
     seed_public_cultivation_plan_with_session,
     seed_public_plan_field_cultivation,
+    seed_public_plan_task_schedule_preview,
     field_cultivation_schedule_dates,
     seed_entry_schedule_contract_assets,
     seed_entry_schedule_crop_missing_thermal_requirement,
@@ -5374,4 +5375,51 @@ fn get_entry_schedule_crop_show_returns_crop_requirement_error_for_incomplete_cr
         Some("crop_requirement_error"),
         "{body}"
     );
+}
+
+#[test]
+fn get_public_plan_task_schedule_preview_returns_trimmed_items_without_session() {
+    let client = ContractClient::from_env();
+    let session_id = developer_session_id(&client);
+    let user_id = user_id_for_session(&client, &session_id);
+    let seed = seed_public_plan_task_schedule_preview(user_id);
+    let path = format!(
+        "/api/v1/public_plans/cultivation_plans/{}/task_schedule_preview",
+        seed.plan_id
+    );
+    let (status, body) = status_and_body(client.get(&path, None, &empty_headers()));
+    assert_eq!(200, status, "{body}");
+    let json: serde_json::Value =
+        serde_json::from_str(&body).expect("public plan task schedule preview JSON");
+    assert_eq!(json["total_count"].as_u64(), Some(4));
+    assert_eq!(json["remaining_count"].as_u64(), Some(1));
+    assert_eq!(
+        json["task_schedule_sync_state"].as_str(),
+        Some("ready"),
+        "{body}"
+    );
+    let items = json["items"].as_array().expect("items array");
+    assert_eq!(items.len(), 3);
+    assert_eq!(
+        items[0]["scheduled_date"].as_str(),
+        Some("2026-06-01"),
+        "{body}"
+    );
+    assert_eq!(items[0]["crop_name"].as_str(), Some(seed.crop_name.as_str()), "{body}");
+}
+
+#[test]
+fn get_public_plan_task_schedule_preview_rejects_private_plan() {
+    let client = ContractClient::from_env();
+    let session_id = developer_session_id(&client);
+    let user_id = user_id_for_session(&client, &session_id);
+    let seed = seed_work_record_plan(user_id);
+    let path = format!(
+        "/api/v1/public_plans/cultivation_plans/{}/task_schedule_preview",
+        seed.plan_id
+    );
+    let (status, body) = status_and_body(client.get(&path, None, &empty_headers()));
+    assert_eq!(404, status, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("error JSON");
+    assert_api_failure_errors_array(&json, &body);
 }

@@ -8,6 +8,7 @@ export type PublicPlanOptimizingViewState = {
   failureHint?: string;
   /** Machine-readable failure category for analytics recovery events. */
   failureCategory?: OptimizationFailureCategory;
+  pendingAutoSaveActive: boolean;
 };
 
 export interface PublicPlanOptimizingView {

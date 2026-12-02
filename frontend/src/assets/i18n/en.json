@@ -1120,7 +1120,14 @@
         "reload": "Reload",
         "connection_lost": "Connection was lost. Please try again."
       },
-      "status_badge_failed": "Failed"
+      "status_badge_failed": "Failed",
+      "auto_save": {
+        "lead": "Sign in to auto-save to My Plans when optimization finishes",
+        "cta": "Sign in for auto-save after completion",
+        "status_active": "Signed in: this plan will auto-save to My Plans when optimization completes",
+        "modal_title": "Auto-save to My Plans after optimization",
+        "modal_description": "You will return to this page and save the result automatically."
+      }
     },
     "results": {
       "breadcrumb": "Results",
@@ -1168,6 +1175,21 @@
       "gantt_save": {
         "cta": "Save this plan for free",
         "hint": "Automatically saved to My Plans after sign-in"
+      },
+      "task_schedule_preview": {
+        "title": "Task schedule preview",
+        "lead": "A sample of tasks generated for this plan.",
+        "remaining": "Use all {{count}} tasks and records (save for free)",
+        "cta": "Save to My Plans for free",
+        "locked_placeholder": "Sign in to see all tasks"
+      },
+      "unsaved_edits_banner": {
+        "message": "Your edits will be lost when you leave — save to My Plans for free",
+        "cta": "Save"
+      },
+      "sign_in_modal": {
+        "save_plan_title": "Save this plan to My Plans for free",
+        "save_plan_description": "After sign-in, your Gantt edits are saved automatically."
       },
       "crop_palette": {
         "title": "Add Crops",
@@ -4262,6 +4284,10 @@
       "accept": "Accept",
       "reject": "Reject"
     },
+    "sign_in_context_modal": {
+      "default_title": "Sign in free",
+      "cancel": "Not now"
+    },
     "region_select": {
       "label": "Region",
       "blank": "Please select",
@@ -4340,7 +4366,9 @@
     "ctaCropSetup": "Improve crop master data",
     "signinCallout": {
       "lead": "Save with a free account to manage your fields, log farm work, and reschedule with weather changes.",
-      "cta": "Start free / Sign in"
+      "cta": "Start free / Sign in",
+      "modal_title": "Start managing {{cropName}} and logging work",
+      "modal_description": "After sign-in you return to this crop timing guide."
     },
     "steps": {
       "farm": "Farm",

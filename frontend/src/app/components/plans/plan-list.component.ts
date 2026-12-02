@@ -13,7 +13,6 @@ import { applyPendingUndoToastViewEffects } from '../../core/view-effects/pendin
 import { applyPendingErrorFlashViewEffects } from '../../core/view-effects/pending-error-flash-view.effects';
 import { applyPendingFlashAndNavigationViewEffects } from '../../core/view-effects/pending-success-flash-view.effects';
 import { SavePublicPlanUseCase } from '../../usecase/public-plans/save-public-plan.usecase';
-import { peekPendingPublicPlanSave } from '../../services/public-plans/pending-public-plan-save';
 import { CardListSkeletonComponent } from '../shared/skeleton/card-list-skeleton.component';
 import {
   planListCardTitle,
@@ -34,7 +33,8 @@ const initialControl: PlanListViewState = {
   pendingErrorFlash: null,
   pendingSuccessFlash: null,
   pendingNavigation: null,
-  savingPublicPlan: false
+  savingPublicPlan: false,
+  resolvedHandoffPlanId: null
 };
 
 @Component({
@@ -73,7 +73,7 @@ const initialControl: PlanListViewState = {
               <a
                 class="btn btn-secondary"
                 [routerLink]="['/public-plans/results']"
-                [queryParams]="{ planId: resolvedHandoffPlanId() }"
+                [queryParams]="{ planId: control.resolvedHandoffPlanId }"
               >
                 {{ 'plans.index.public_plan_handoff_banner.view_results' | translate }}
               </a>
@@ -106,11 +106,11 @@ const initialControl: PlanListViewState = {
             <p class="plan-list-empty-secondary">
               <a routerLink="/public-plans/new">{{ 'plans.index.try_public_plans' | translate }}</a>
             </p>
-            @if (publicPlanHandoffId) {
+            @if (control.resolvedHandoffPlanId) {
               <p class="plan-list-empty-handoff">
                 <a
                   routerLink="/public-plans/results"
-                  [queryParams]="{ planId: publicPlanHandoffId }"
+                  [queryParams]="{ planId: control.resolvedHandoffPlanId }"
                 >
                   {{ 'plans.index.public_plan_handoff' | translate }}
                 </a>
@@ -295,25 +295,12 @@ export class PlanListComponent implements PlanListView, OnInit {
   private sortedPlansCache: PlanListPlan[] | null = null;
   private sortedPlansSource: PlanListPlan[] | null = null;
 
-  get publicPlanHandoffId(): number | null {
-  return this.resolvedHandoffPlanId();
-  }
-
   get showPublicPlanHandoffBanner(): boolean {
-    return !this.handoffDismissed && this.resolvedHandoffPlanId() !== null;
-  }
-
-  resolvedHandoffPlanId(): number | null {
-    const pending = peekPendingPublicPlanSave();
-    if (pending?.planId && pending.planId > 0) {
-      return pending.planId;
-    }
-    const planId = this.publicPlanStore.state.planId;
-    return planId != null && planId > 0 ? planId : null;
+    return !this.handoffDismissed && this.control.resolvedHandoffPlanId !== null;
   }
 
   savePublicPlanHandoff(): void {
-    const planId = this.resolvedHandoffPlanId();
+    const planId = this.control.resolvedHandoffPlanId;
     if (!planId || this.control.savingPublicPlan) {
       return;
     }

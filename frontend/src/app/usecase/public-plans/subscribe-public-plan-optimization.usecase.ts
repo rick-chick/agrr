@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@angular/core';
+import { Channel } from 'actioncable';
 import { SubscribePublicPlanOptimizationInputDto } from './subscribe-public-plan-optimization.dtos';
 import { SubscribePublicPlanOptimizationInputPort } from './subscribe-public-plan-optimization.input-port';
 import {
@@ -14,6 +15,8 @@ import {
 export class SubscribePublicPlanOptimizationUseCase
   implements SubscribePublicPlanOptimizationInputPort
 {
+  private activeChannel: Channel | null = null;
+
   constructor(
     @Inject(SUBSCRIBE_PUBLIC_PLAN_OPTIMIZATION_OUTPUT_PORT)
     private readonly outputPort: SubscribePublicPlanOptimizationOutputPort,
@@ -22,11 +25,18 @@ export class SubscribePublicPlanOptimizationUseCase
   ) {}
 
   execute(dto: SubscribePublicPlanOptimizationInputDto): void {
+    this.unsubscribe();
     const channel = this.optimizationGateway.subscribe(dto.planId, {
       received: (message) => this.outputPort.present(message),
       disconnected: () => this.outputPort.presentConnectionLost(),
       rejected: () => this.outputPort.presentConnectionLost()
     });
+    this.activeChannel = channel;
     dto.onSubscribed?.(channel);
+  }
+
+  unsubscribe(): void {
+    this.activeChannel?.unsubscribe();
+    this.activeChannel = null;
   }
 }

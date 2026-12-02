@@ -87,6 +87,7 @@ pub mod runtime_env;
 pub mod session_auth;
 pub mod state;
 pub mod task_schedule_generation;
+pub mod public_plan_task_schedule_preview_json;
 pub mod task_schedule_timeline_json;
 pub mod task_schedules;
 pub mod work_records;

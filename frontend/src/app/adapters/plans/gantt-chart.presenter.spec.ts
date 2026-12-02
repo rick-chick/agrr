@@ -39,7 +39,8 @@ describe('GanttChartPresenter', () => {
       clearOptimizationLock: vi.fn(),
       engagePlanMutationStaleLock: vi.fn(),
       clearPlanMutationStaleLock: vi.fn(),
-      setFieldFormLoading: vi.fn()
+      setFieldFormLoading: vi.fn(),
+      notifyPlanMutated: vi.fn()
     };
     translate = {
       instant: vi.fn((key: string) => `t:${key}`)

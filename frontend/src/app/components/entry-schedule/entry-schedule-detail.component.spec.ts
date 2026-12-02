@@ -4,7 +4,9 @@ import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
+import { By } from '@angular/platform-browser';
 import { EntryScheduleDetailComponent } from './entry-schedule-detail.component';
+import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
 import { ENTRY_SCHEDULE_GATEWAY } from '../../usecase/entry-schedule/entry-schedule-gateway';
 import { LoadEntryScheduleCropUseCase } from '../../usecase/entry-schedule/load-entry-schedule-crop.usecase';
 import { EntryScheduleDetailPresenter } from '../../adapters/entry-schedule/entry-schedule-detail.presenter';
@@ -412,7 +414,7 @@ describe('EntryScheduleDetailComponent', () => {
     expect(bounds?.yearLabel).toBe('2026');
   });
 
-  it('shows sign-in callout with login link when guest', async () => {
+  it('shows sign-in callout with modal button when guest', async () => {
     authUser = null;
     getEntryScheduleCrop.mockReturnValue(
       of({
@@ -451,7 +453,9 @@ describe('EntryScheduleDetailComponent', () => {
     translate.setTranslation('en', {
       'entrySchedule.ctaPublicPlan': 'Create free plan with this crop',
       'entrySchedule.signinCallout.lead': 'Sign in to save and track your plans.',
-      'entrySchedule.signinCallout.cta': 'Sign in'
+      'entrySchedule.signinCallout.cta': 'Sign in',
+      'entrySchedule.signinCallout.modal_title': 'Start managing {{cropName}} and logging work',
+      'entrySchedule.signinCallout.modal_description': 'After sign-in you return to this crop timing guide.'
     });
     translate.use('en');
     fixture.detectChanges();
@@ -462,14 +466,22 @@ describe('EntryScheduleDetailComponent', () => {
     expect(callout).toBeTruthy();
     expect(callout.getAttribute('role')).toBe('region');
 
-    const loginLink = fixture.nativeElement.querySelector(
-      'a.es-detail-signin-link'
-    ) as HTMLAnchorElement;
-    expect(loginLink).toBeTruthy();
-    expect(loginLink.classList.contains('btn-secondary')).toBe(true);
-    expect(loginLink.getAttribute('href')).toContain('/login');
-    expect(loginLink.textContent?.trim()).toBe('Sign in');
+    const loginButton = fixture.nativeElement.querySelector(
+      'button.es-detail-signin-link'
+    ) as HTMLButtonElement;
+    expect(loginButton).toBeTruthy();
+    expect(loginButton.classList.contains('btn-primary')).toBe(true);
+    expect(loginButton.textContent?.trim()).toBe('Sign in');
     expect(fixture.nativeElement.textContent).toContain('Sign in to save and track your plans.');
+
+    loginButton.click();
+    fixture.detectChanges();
+
+    const host = fixture.debugElement.query(By.directive(SignInContextModalHostComponent))
+      .componentInstance as SignInContextModalHostComponent;
+    expect(host.open).toBe(true);
+    expect(host.contextTitle).toContain('Tomato');
+    expect(host.returnToUrl).toBe('http://localhost:4200/entry-schedule/crop/7?farmId=3');
   });
 
   it('hides sign-in callout when user is logged in', async () => {

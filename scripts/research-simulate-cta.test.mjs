@@ -6,10 +6,13 @@ import {
   RESEARCH_CROPS,
   buildMobileCtaCopy,
   buildPublicPlanHref,
+  buildEntryScheduleHref,
+  buildEntryScheduleSidebarCtaCopy,
   buildResearchCtaInlineBypassScript,
   buildSidebarCtaCopy,
   cropSlugFromResearchPath,
   isEnglishResearchPath,
+  isResearchEntrySchedulePage,
   isResearchRequirementsPage,
   listAllResearchCtaHtmlPaths,
   listResearchRequirementsHtmlPaths,
@@ -18,6 +21,40 @@ import {
 } from './research-simulate-cta-lib.mjs';
 
 const RESEARCH_DIR = join(process.cwd(), 'public', 'research');
+
+describe('isResearchEntrySchedulePage', () => {
+  it('matches npk and major pests paths', () => {
+    assert.equal(
+      isResearchEntrySchedulePage(
+        '/research/research_reports/tomato/02_nutrition/npk_absorption.html'
+      ),
+      true
+    );
+    assert.equal(
+      isResearchEntrySchedulePage(
+        '/research/en/research_reports/tomato/03_pest_disease/major_pests.html'
+      ),
+      true
+    );
+    assert.equal(isResearchEntrySchedulePage('/research/'), false);
+  });
+});
+
+describe('buildEntryScheduleHref', () => {
+  it('builds crop entry-schedule URL with utm', () => {
+    const href = buildEntryScheduleHref('tomato', { utmMedium: 'npk_sidebar' });
+    assert.match(href, /^\/entry-schedule\/crop\/1\?/);
+    assert.match(href, /utm_medium=npk_sidebar/);
+  });
+});
+
+describe('buildEntryScheduleSidebarCtaCopy', () => {
+  it('builds JA npk copy', () => {
+    const copy = buildEntryScheduleSidebarCtaCopy('ja', 'tomato', 'npk');
+    assert.equal(copy.title, '栽培時期の目安');
+    assert.match(copy.body, /トマト/);
+  });
+});
 
 describe('isResearchRequirementsPage', () => {
   it('matches temperature and gdd requirement paths', () => {
@@ -59,6 +96,7 @@ describe('buildResearchCtaInlineBypassScript', () => {
     const script = buildResearchCtaInlineBypassScript();
     assert.match(script, /stopImmediatePropagation/);
     assert.match(script, /\/public-plans\/new/);
+    assert.match(script, /\/entry-schedule\/crop\//);
     assert.match(script, /agrr-research-sidebar-cta/);
     assert.match(script, /agrr-gdd-simulate-cta/);
   });

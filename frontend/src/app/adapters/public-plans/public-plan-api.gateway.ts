@@ -8,6 +8,7 @@ import {
   CreatePublicPlanResponse,
   SavePublicPlanResponse
 } from '../../usecase/public-plans/public-plan-gateway';
+import { PublicPlanTaskSchedulePreview } from '../../domain/public-plans/public-plan-task-schedule-preview';
 import { PUBLIC_PLAN_SESSION_PORT, PublicPlanSessionPort } from '../../usecase/public-plans/public-plan-session.port';
 import { Inject } from '@angular/core';
 import { publicPlanSessionHeaders } from './public-plan-session-headers';
@@ -46,6 +47,12 @@ export class PublicPlanApiGateway implements PublicPlanGateway {
     return this.apiClient.post<SavePublicPlanResponse>(
       '/api/v1/public_plans/save_plan',
       { plan_id: planId }
+    );
+  }
+
+  getTaskSchedulePreview(planId: number): Observable<PublicPlanTaskSchedulePreview> {
+    return this.apiClient.get(
+      `/api/v1/public_plans/cultivation_plans/${planId}/task_schedule_preview`
     );
   }
 }

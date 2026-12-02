@@ -40,7 +40,11 @@ describe('PlanListComponent', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+        resolvedHandoffPlanId:
+          publicPlanStore.state.planId != null && publicPlanStore.state.planId > 0
+            ? publicPlanStore.state.planId
+            : null
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -145,7 +149,8 @@ describe('PlanListComponent', () => {
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
       pendingNavigation: null,
-      savingPublicPlan: false
+      savingPublicPlan: false,
+      resolvedHandoffPlanId: null
     };
     component.control = state;
     expect(component.control).toEqual(state);
@@ -170,7 +175,8 @@ describe('PlanListComponent', () => {
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
       pendingNavigation: null,
-      savingPublicPlan: false
+      savingPublicPlan: false,
+      resolvedHandoffPlanId: null
     };
     component.control = state;
     expect(cdr.markForCheck).toHaveBeenCalled();
@@ -238,7 +244,8 @@ describe('PlanListComponent', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+        resolvedHandoffPlanId: null
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -508,7 +515,8 @@ describe('PlanListComponent', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+        resolvedHandoffPlanId: null
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -533,7 +541,8 @@ describe('PlanListComponent', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+        resolvedHandoffPlanId: null
       };
       fixture.detectChanges();
       await fixture.whenStable();
@@ -559,7 +568,8 @@ describe('PlanListComponent', () => {
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
         pendingNavigation: null,
-        savingPublicPlan: false
+        savingPublicPlan: false,
+        resolvedHandoffPlanId: null
       };
       fixture.detectChanges();
       await fixture.whenStable();

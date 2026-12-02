@@ -1,4 +1,5 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
+import { TranslateService } from '@ngx-translate/core';
 import { PublicPlanResultsView } from '../../components/public-plans/public-plan-results.view';
 import { LoadPublicPlanResultsOutputPort } from '../../usecase/public-plans/load-public-plan-results.output-port';
 import { SavePublicPlanOutputPort } from '../../usecase/public-plans/save-public-plan.output-port';
@@ -6,11 +7,22 @@ import { CultivationPlanData } from '../../domain/plans/cultivation-plan-data';
 import { ErrorDto } from '../../domain/shared/error.dto';
 import { pendingErrorFlashFromError } from '../../core/view-effects/pending-error-flash-presenter.helpers';
 import { pendingSuccessFlashFromText } from '../../core/view-effects/pending-success-flash-presenter.helpers';
-import { markPlanPostSaveOnboardingPending } from '../../domain/plans/plan-post-save-onboarding';
-import { clearPendingPublicPlanSave } from '../../services/public-plans/pending-public-plan-save';
+import { InitiatePublicPlanSaveOutputPort } from '../../usecase/public-plans/initiate-public-plan-save.output-port';
+import { SignInModalViewState } from '../../components/public-plans/public-plan-results.view';
+
+const closedSignInModal = (): SignInModalViewState => ({
+  open: false,
+  contextTitle: '',
+  contextDescription: '',
+  returnToUrl: ''
+});
 
 @Injectable()
-export class PublicPlanResultsPresenter implements LoadPublicPlanResultsOutputPort, SavePublicPlanOutputPort {
+export class PublicPlanResultsPresenter
+  implements LoadPublicPlanResultsOutputPort, SavePublicPlanOutputPort, InitiatePublicPlanSaveOutputPort
+{
+  private readonly translate = inject(TranslateService);
+
   private view: PublicPlanResultsView | null = null;
 
   setView(view: PublicPlanResultsView): void {
@@ -29,12 +41,9 @@ export class PublicPlanResultsPresenter implements LoadPublicPlanResultsOutputPo
         pendingErrorFlash: null,
         pendingSuccessFlash: pendingSuccessFlashFromText(dto.message),
         pendingNavigation: null,
-        savedPrivatePlanId: dto.cultivation_plan_id ?? null
+        savedPrivatePlanId: dto.cultivation_plan_id ?? null,
+        signInModal: closedSignInModal()
       };
-      if (dto.cultivation_plan_id) {
-        markPlanPostSaveOnboardingPending(dto.cultivation_plan_id);
-      }
-      clearPendingPublicPlanSave();
       return;
     }
     if (!this.view) throw new Error('Presenter: view not set');
@@ -45,7 +54,31 @@ export class PublicPlanResultsPresenter implements LoadPublicPlanResultsOutputPo
       data: dto as CultivationPlanData,
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
-      pendingSuccessFlash: null
+      pendingSuccessFlash: null,
+      signInModal: closedSignInModal()
+    };
+  }
+
+  presentSignInRequired(dto: { returnToUrl: string }): void {
+    if (!this.view) throw new Error('Presenter: view not set');
+    this.view.control = {
+      ...this.view.control,
+      signInModal: {
+        open: true,
+        contextTitle: this.translate.instant('public_plans.results.sign_in_modal.save_plan_title'),
+        contextDescription: this.translate.instant(
+          'public_plans.results.sign_in_modal.save_plan_description'
+        ),
+        returnToUrl: dto.returnToUrl
+      }
+    };
+  }
+
+  presentError(dto: { message: string }): void {
+    if (!this.view) throw new Error('Presenter: view not set');
+    this.view.control = {
+      ...this.view.control,
+      pendingErrorFlash: { type: 'error', text: dto.message }
     };
   }
 

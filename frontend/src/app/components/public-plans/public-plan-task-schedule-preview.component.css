@@ -1,0 +1,65 @@
+.public-plan-task-schedule-preview {
+  margin-block: var(--space-6);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+
+.public-plan-task-schedule-preview__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-lg);
+}
+
+.public-plan-task-schedule-preview__lead {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+}
+
+.public-plan-task-schedule-preview__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.public-plan-task-schedule-preview__item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.public-plan-task-schedule-preview__item--locked {
+  filter: blur(2px);
+  user-select: none;
+  pointer-events: none;
+}
+
+.public-plan-task-schedule-preview__date {
+  font-weight: 600;
+}
+
+.public-plan-task-schedule-preview__meta {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.public-plan-task-schedule-preview__more {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-surface-alt)
+  );
+  text-align: center;
+}
+
+.public-plan-task-schedule-preview__cta {
+  margin-top: var(--space-3);
+}

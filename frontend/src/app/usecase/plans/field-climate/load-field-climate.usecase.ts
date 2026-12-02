@@ -39,7 +39,12 @@ export class LoadFieldClimateUseCase implements LoadFieldClimateInputPort {
   ) {}
 
   execute(dto: LoadFieldClimateInputDto): void {
-    if (dto.planId != null && (!this.workRecordGateway || !this.planGateway)) {
+    const planId = dto.planId;
+    const loadWorkbench = dto.planType === 'private' && planId != null;
+    const workRecordGateway = this.workRecordGateway;
+    const planGateway = this.planGateway;
+
+    if (loadWorkbench && (!workRecordGateway || !planGateway)) {
       const errorDto: ErrorDto = {
         message: apiErrorMessage(
           new Error('work record and plan gateways are required when planId is set')
@@ -56,16 +61,13 @@ export class LoadFieldClimateUseCase implements LoadFieldClimateInputPort {
       displayEndDate: dto.displayEndDate
     };
 
-    const workRecordGateway = this.workRecordGateway;
-    const planGateway = this.planGateway;
-
     const workbench$ =
-      dto.planId != null && workRecordGateway != null && planGateway != null
+      loadWorkbench && planId != null && workRecordGateway != null && planGateway != null
         ? forkJoin({
-            workRecords: workRecordGateway.listWorkRecords(dto.planId, {
+            workRecords: workRecordGateway.listWorkRecords(planId, {
               field_cultivation_id: dto.fieldCultivationId
             }),
-            taskSchedule: planGateway.getTaskSchedule(dto.planId, {
+            taskSchedule: planGateway.getTaskSchedule(planId, {
               scope: 'plan',
               field_cultivation_id: dto.fieldCultivationId
             })

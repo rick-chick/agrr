@@ -1,0 +1,61 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TranslateService } from '@ngx-translate/core';
+import { InitiatePublicPlanSaveUseCase } from './initiate-public-plan-save.usecase';
+import { InitiatePublicPlanSaveOutputPort } from './initiate-public-plan-save.output-port';
+import { SavePublicPlanUseCase } from './save-public-plan.usecase';
+
+describe('InitiatePublicPlanSaveUseCase', () => {
+  const mockTranslate = {
+    instant: vi.fn((key: string) => key)
+  } as unknown as TranslateService;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('delegates to save use case when logged in', () => {
+    const saveExecute = vi.fn();
+  const saveUseCase = { execute: saveExecute } as unknown as SavePublicPlanUseCase;
+    const output: InitiatePublicPlanSaveOutputPort = {
+      presentSignInRequired: vi.fn(),
+      presentError: vi.fn()
+    };
+
+    const useCase = new InitiatePublicPlanSaveUseCase(output, saveUseCase, mockTranslate);
+    useCase.execute({ planId: 9, isLoggedIn: true });
+
+    expect(saveExecute).toHaveBeenCalledWith({ planId: 9 });
+    expect(output.presentSignInRequired).not.toHaveBeenCalled();
+  });
+
+  it('stores pending and requests sign-in for guests', () => {
+    const saveUseCase = { execute: vi.fn() } as unknown as SavePublicPlanUseCase;
+    const output: InitiatePublicPlanSaveOutputPort = {
+      presentSignInRequired: vi.fn(),
+      presentError: vi.fn()
+    };
+
+    const useCase = new InitiatePublicPlanSaveUseCase(output, saveUseCase, mockTranslate);
+    useCase.execute({ planId: 123, isLoggedIn: false });
+
+    expect(localStorage.getItem('agrr_pending_public_plan_save')).toContain('"planId":123');
+    expect(output.presentSignInRequired).toHaveBeenCalledTimes(1);
+    expect(saveUseCase.execute).not.toHaveBeenCalled();
+  });
+
+  it('reports restart error when plan id is missing', () => {
+    const saveUseCase = { execute: vi.fn() } as unknown as SavePublicPlanUseCase;
+    const output: InitiatePublicPlanSaveOutputPort = {
+      presentSignInRequired: vi.fn(),
+      presentError: vi.fn()
+    };
+
+    const useCase = new InitiatePublicPlanSaveUseCase(output, saveUseCase, mockTranslate);
+    useCase.execute({ planId: 0, isLoggedIn: true });
+
+    expect(output.presentError).toHaveBeenCalledWith({
+      message: 'public_plans.errors.restart'
+    });
+  });
+});

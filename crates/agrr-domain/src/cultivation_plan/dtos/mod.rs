@@ -44,6 +44,7 @@ pub mod weather_reschedule_proposal_read;
 pub mod learn_handoff_state;
 pub mod plan_variance_learning_snapshot;
 pub mod reorganize_orchestration_progress;
+pub mod public_plan_task_schedule_preview;
 pub mod task_schedule_timeline_snapshot;
 pub(crate) mod plan_save_agricultural_tasks;
 pub(crate) mod plan_save_crops;
@@ -198,6 +199,9 @@ pub use reorganize_orchestration_progress::{
     PIPELINE_PHASE_COMPLETED, PIPELINE_PHASE_FAILED, PIPELINE_PHASE_IDLE,
     PIPELINE_PHASE_OPTIMIZING, PIPELINE_PHASE_PLACEMENT, PIPELINE_PHASE_REGENERATE,
     PIPELINE_PHASE_SYNC_VERIFY, PIPELINE_PHASES,
+};
+pub use public_plan_task_schedule_preview::{
+    PublicPlanTaskSchedulePreview, PublicPlanTaskSchedulePreviewItem,
 };
 pub use task_schedule_timeline::TaskScheduleTimeline;
 pub use task_schedule_timeline_snapshot::{

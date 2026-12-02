@@ -1,4 +1,5 @@
 import { ChangeDetectorRef } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -6,28 +7,73 @@ import { vi } from 'vitest';
 import { PublicPlanOptimizingComponent } from './public-plan-optimizing.component';
 import { PublicPlanOptimizingViewState } from './public-plan-optimizing.view';
 import { SubscribePublicPlanOptimizationUseCase } from '../../usecase/public-plans/subscribe-public-plan-optimization.usecase';
+import { PreparePublicPlanAutoSavePendingUseCase } from '../../usecase/public-plans/prepare-public-plan-auto-save-pending.usecase';
+import { SyncPublicPlanAutoSavePendingUseCase } from '../../usecase/public-plans/sync-public-plan-auto-save-pending.usecase';
+import { SUBSCRIBE_PUBLIC_PLAN_OPTIMIZATION_OUTPUT_PORT } from '../../usecase/public-plans/subscribe-public-plan-optimization.output-port';
+import { SYNC_PUBLIC_PLAN_AUTO_SAVE_PENDING_OUTPUT_PORT } from '../../usecase/public-plans/sync-public-plan-auto-save-pending.output-port';
 import { PublicPlanOptimizingPresenter } from '../../usecase/public-plans/public-plan-optimizing.providers';
+import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
 import { PublicPlanStore } from '../../services/public-plans/public-plan-store.service';
 import { UxAnalyticsService } from '../../services/ux-analytics.service';
+import { AuthService } from '../../services/auth.service';
+import { of } from 'rxjs';
+import {
+  clearPendingPublicPlanSave,
+  setPendingPublicPlanSave
+} from '../../services/public-plans/pending-public-plan-save';
 
 describe('PublicPlanOptimizingComponent', () => {
   let fixture: ComponentFixture<PublicPlanOptimizingComponent>;
   let component: PublicPlanOptimizingComponent;
-  let mockUseCase: { execute: ReturnType<typeof vi.fn> };
-  let mockPresenter: { setView: ReturnType<typeof vi.fn> };
+  let mockSubscribeUseCase: { execute: ReturnType<typeof vi.fn>; unsubscribe: ReturnType<typeof vi.fn> };
+  let mockPrepareUseCase: { execute: ReturnType<typeof vi.fn> };
+  let mockSyncUseCase: { execute: ReturnType<typeof vi.fn> };
+  let presenter: PublicPlanOptimizingPresenter;
   let uxAnalytics: { trackRecoveryAction: ReturnType<typeof vi.fn> };
+  let authUser: { id: number; name: string } | null;
+  let authService: {
+    user: ReturnType<typeof vi.fn>;
+    loadCurrentUser: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(async () => {
-    mockUseCase = { execute: vi.fn() };
-    mockPresenter = { setView: vi.fn() };
+    clearPendingPublicPlanSave();
+    authUser = null;
+    authService = {
+      user: vi.fn(() => authUser),
+      loadCurrentUser: vi.fn(() => of(authUser))
+    };
+    mockSubscribeUseCase = { execute: vi.fn(), unsubscribe: vi.fn() };
+    mockPrepareUseCase = {
+      execute: vi.fn((planId: number) => {
+        if (!planId || planId <= 0) {
+          return { ok: false, reason: 'invalid_plan' } as const;
+        }
+        if (!setPendingPublicPlanSave(planId)) {
+          return { ok: false, reason: 'storage_unavailable' } as const;
+        }
+        return { ok: true } as const;
+      })
+    };
+    mockSyncUseCase = { execute: vi.fn() };
     uxAnalytics = { trackRecoveryAction: vi.fn() };
 
     TestBed.overrideComponent(PublicPlanOptimizingComponent, {
       set: {
         styleUrls: [],
         providers: [
-          { provide: SubscribePublicPlanOptimizationUseCase, useValue: mockUseCase },
-          { provide: PublicPlanOptimizingPresenter, useValue: mockPresenter },
+          PublicPlanOptimizingPresenter,
+          {
+            provide: SUBSCRIBE_PUBLIC_PLAN_OPTIMIZATION_OUTPUT_PORT,
+            useExisting: PublicPlanOptimizingPresenter
+          },
+          {
+            provide: SYNC_PUBLIC_PLAN_AUTO_SAVE_PENDING_OUTPUT_PORT,
+            useExisting: PublicPlanOptimizingPresenter
+          },
+          { provide: SubscribePublicPlanOptimizationUseCase, useValue: mockSubscribeUseCase },
+          { provide: PreparePublicPlanAutoSavePendingUseCase, useValue: mockPrepareUseCase },
+          { provide: SyncPublicPlanAutoSavePendingUseCase, useValue: mockSyncUseCase },
           {
             provide: ActivatedRoute,
             useValue: {
@@ -51,11 +97,17 @@ describe('PublicPlanOptimizingComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [PublicPlanOptimizingComponent, TranslateModule.forRoot()],
-      providers: [provideRouter([]), { provide: UxAnalyticsService, useValue: uxAnalytics }]
+      providers: [
+        provideRouter([]),
+        { provide: UxAnalyticsService, useValue: uxAnalytics },
+        { provide: AuthService, useValue: authService }
+      ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(PublicPlanOptimizingComponent);
     component = fixture.componentInstance;
+    presenter = fixture.debugElement.injector.get(PublicPlanOptimizingPresenter);
+    presenter.setView(component);
 
     const translate = TestBed.inject(TranslateService);
     translate.setDefaultLang('ja');
@@ -78,7 +130,14 @@ describe('PublicPlanOptimizingComponent', () => {
           '下のボタンから作物を変更するか、最初からやり直してください。',
         'models.cultivation_plan.phase_failed.timeout': '処理がタイムアウトしました',
         'public_plans.optimizing.error.hints.timeout':
-          '処理に時間がかかりすぎました。しばらく待ってから再度お試しください。'
+          '処理に時間がかかりすぎました。しばらく待ってから再度お試しください。',
+        'public_plans.optimizing.auto_save.lead': '計算が終わったら自動でマイプランに保存できます',
+        'public_plans.optimizing.auto_save.cta': 'ログインして完了後に自動保存',
+        'public_plans.optimizing.auto_save.status_active':
+          'ログイン済み：最適化完了後に自動でマイプランへ保存されます',
+        'public_plans.optimizing.auto_save.modal_title': '最適化完了後に自動でマイプランへ保存',
+        'public_plans.optimizing.auto_save.modal_description':
+          'この画面に戻って結果をそのまま保存します。'
       },
       true
     );
@@ -88,7 +147,8 @@ describe('PublicPlanOptimizingComponent', () => {
     component.control = {
       status: 'optimizing',
       progress: 12,
-      phaseMessage: '気象データを予測しています...'
+      phaseMessage: '気象データを予測しています...',
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
@@ -107,7 +167,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '気象データの予測に失敗しました',
       failureHint:
-        '気象データの準備に時間がかかっている可能性があります。しばらく待ってから再度お試しください。'
+        '気象データの準備に時間がかかっている可能性があります。しばらく待ってから再度お試しください。',
+      pendingAutoSaveActive: false
     };
     component.control = state;
     fixture.detectChanges();
@@ -127,6 +188,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '最適化に失敗しました',
       failureHint: '下のボタンから作物を変更するか、最初からやり直してください。'
+,
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
@@ -141,6 +204,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '気象データの取得に失敗しました',
       failureHint: '地域や農場の設定を確認し、しばらく時間をおいてから再度お試しください。'
+,
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
@@ -157,6 +222,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '気象データの取得に失敗しました',
       failureHint: '地域や農場の設定を確認し、しばらく時間をおいてから再度お試しください。'
+,
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
@@ -180,6 +247,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '処理がタイムアウトしました',
       failureHint: '処理に時間がかかりすぎました。しばらく待ってから再度お試しください。'
+,
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
@@ -196,6 +265,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '処理がタイムアウトしました',
       failureCategory: 'timeout'
+,
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
@@ -214,6 +285,8 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '処理がタイムアウトしました',
       failureCategory: 'timeout'
+,
+      pendingAutoSaveActive: false
     };
 
     component.onRecoveryAction('try_again');
@@ -237,11 +310,67 @@ describe('PublicPlanOptimizingComponent', () => {
       progress: 0,
       phaseMessage: '処理に失敗しました',
       failureHint: '下のボタンから作物を変更するか、最初からやり直してください。'
+,
+      pendingAutoSaveActive: false
     };
     fixture.detectChanges();
 
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('処理に失敗しました');
     expect(text).toContain('下のボタンから作物を変更するか、最初からやり直してください。');
+  });
+
+  it('shows auto-save sign-in card for guest while optimizing and opens modal on click', () => {
+    authUser = null;
+    component.control = {
+      status: 'optimizing',
+      progress: 30,
+      phaseMessage: '最適化中',
+      pendingAutoSaveActive: false
+    };
+    fixture.detectChanges();
+
+    const card = fixture.nativeElement.querySelector('.public-plan-optimizing__auto-save-card');
+    expect(card).toBeTruthy();
+    const cta = card.querySelector('button.btn-primary') as HTMLButtonElement;
+    expect(cta).toBeTruthy();
+    cta.click();
+
+    const host = fixture.debugElement.query(By.directive(SignInContextModalHostComponent))
+      .componentInstance as SignInContextModalHostComponent;
+    expect(host.open).toBe(true);
+    expect(localStorage.getItem('agrr_pending_public_plan_save')).toContain('"planId":1');
+  });
+
+  it('shows active auto-save status when signed in with matching pending plan save', () => {
+    authUser = { id: 10, name: 'Farmer' };
+    setPendingPublicPlanSave(1);
+    component.control = {
+      status: 'optimizing',
+      progress: 50,
+      phaseMessage: '最適化中',
+      pendingAutoSaveActive: true
+    };
+    fixture.detectChanges();
+
+    const status = fixture.nativeElement.querySelector('.public-plan-optimizing__auto-save-status');
+    expect(status).toBeTruthy();
+    expect(status.textContent).toContain('ログイン済み：最適化完了後に自動でマイプランへ保存されます');
+  });
+
+  it('hides auto-save card when signed in without pending save', () => {
+    authUser = { id: 10, name: 'Farmer' };
+    clearPendingPublicPlanSave();
+    component.control = {
+      status: 'optimizing',
+      progress: 50,
+      phaseMessage: '最適化中',
+      pendingAutoSaveActive: false
+    };
+    fixture.detectChanges();
+
+    expect(
+      fixture.nativeElement.querySelector('.public-plan-optimizing__auto-save-card')
+    ).toBeNull();
   });
 });

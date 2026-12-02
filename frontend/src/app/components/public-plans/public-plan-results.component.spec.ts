@@ -1,14 +1,16 @@
 import { Component, Input } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router } from '@angular/router';
-import { ChangeDetectorRef } from '@angular/core';
-import { TranslateService } from '@ngx-translate/core';
-import { of, type Observable } from 'rxjs';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { ActivatedRoute, Router, provideRouter } from '@angular/router';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { of } from 'rxjs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PublicPlanResultsComponent } from './public-plan-results.component';
-import { SavePublicPlanUseCase } from '../../usecase/public-plans/save-public-plan.usecase';
+import { InitiatePublicPlanSaveUseCase } from '../../usecase/public-plans/initiate-public-plan-save.usecase';
+import { ResumePendingPublicPlanSaveUseCase } from '../../usecase/public-plans/resume-pending-public-plan-save.usecase';
 import { LoadPublicPlanResultsUseCase } from '../../usecase/public-plans/load-public-plan-results.usecase';
 import { PublicPlanResultsPresenter } from '../../usecase/public-plans/public-plan-results.providers';
+import { PublicPlanGuestPreviewReloadBridgeComponent } from '../shared/public-plan-guest-preview-reload/public-plan-guest-preview-reload-bridge.component';
 import { PublicPlanResultsViewState } from './public-plan-results.view';
 import { AuthService } from '../../services/auth.service';
 import { PublicPlanStore } from '../../services/public-plans/public-plan-store.service';
@@ -16,6 +18,8 @@ import { PUBLIC_PLAN_SESSION_PORT } from '../../usecase/public-plans/public-plan
 import { FlashMessageService } from '../../services/flash-message.service';
 import { AppSeoMetaService } from '../../core/seo/app-seo-meta.service';
 import { PlanGanttClimateShellComponent } from '../plans/plan-gantt-climate-shell.component';
+import { PublicPlanTaskSchedulePreviewComponent } from './public-plan-task-schedule-preview.component';
+import { SignInContextModalHostComponent } from '../shared/sign-in-context-modal/sign-in-context-modal-host.component';
 import { UxAnalyticsService } from '../../services/ux-analytics.service';
 
 @Component({
@@ -26,13 +30,29 @@ import { UxAnalyticsService } from '../../services/ux-analytics.service';
 class StubPlanGanttClimateShellComponent {
   @Input() data: unknown;
   @Input() planType: 'private' | 'public' | 'demo' = 'public';
+  @Input() planId: number | null = null;
 }
 
+@Component({
+  selector: 'app-public-plan-task-schedule-preview',
+  standalone: true,
+  template: ''
+})
+class StubPublicPlanTaskSchedulePreviewComponent {
+  @Input() planId!: number;
+  @Input() isLoggedIn = false;
+  @Input() reloadToken = 0;
+}
+
+const emptySignInModal = () => ({ open: false, contextTitle: '', contextDescription: '', returnToUrl: '' });
+
 describe('PublicPlanResultsComponent', () => {
+  let fixture: ComponentFixture<PublicPlanResultsComponent>;
   let component: PublicPlanResultsComponent;
-  let saveUseCase: { execute: ReturnType<typeof vi.fn> };
   let loadUseCase: { execute: ReturnType<typeof vi.fn> };
-  let mockPresenter: { setView: ReturnType<typeof vi.fn> };
+  let initiateSaveUseCase: { execute: ReturnType<typeof vi.fn> };
+  let resumePendingSaveUseCase: { execute: ReturnType<typeof vi.fn> };
+  let presenter: { setView: ReturnType<typeof vi.fn> };
   let authService: { user: ReturnType<typeof vi.fn>; loadCurrentUser: ReturnType<typeof vi.fn> };
   let publicPlanStore: {
     state: { planId: number | null; farm: { name: string } };
@@ -42,18 +62,14 @@ describe('PublicPlanResultsComponent', () => {
   };
   let activatedRoute: { snapshot: { queryParamMap: { get: ReturnType<typeof vi.fn> } } };
   let router: { navigate: ReturnType<typeof vi.fn> };
-  let cdr: { markForCheck: ReturnType<typeof vi.fn> };
   let flashMessage: { show: ReturnType<typeof vi.fn> };
-  let mockTranslate: {
-    instant: ReturnType<typeof vi.fn>;
-    onLangChange: Observable<unknown>;
-  };
   let uxAnalytics: { trackRecoveryAction: ReturnType<typeof vi.fn> };
 
-  beforeEach(() => {
-    saveUseCase = { execute: vi.fn(() => of(undefined)) };
+  beforeEach(async () => {
     loadUseCase = { execute: vi.fn(() => of(undefined)) };
-    mockPresenter = { setView: vi.fn() };
+    initiateSaveUseCase = { execute: vi.fn() };
+    resumePendingSaveUseCase = { execute: vi.fn() };
+    presenter = { setView: vi.fn() };
     authService = { user: vi.fn(), loadCurrentUser: vi.fn(() => of(null)) };
     publicPlanStore = {
       state: { planId: null, farm: { name: 'Test Farm' } },
@@ -67,46 +83,46 @@ describe('PublicPlanResultsComponent', () => {
       }
     };
     router = { navigate: vi.fn(() => Promise.resolve(true)) };
-    cdr = { markForCheck: vi.fn() };
     flashMessage = { show: vi.fn() };
-    mockTranslate = {
-      instant: vi.fn((key: string) => {
-        if (key === 'public_plans.errors.restart') {
-          return 'Please start over.';
-        }
-        if (key === 'public_plans.errors.storage_unavailable') {
-          return 'Browser storage is unavailable.';
-        }
-        return key;
-      }),
-      onLangChange: of({ lang: 'ja', translations: {} })
-    };
     uxAnalytics = { trackRecoveryAction: vi.fn() };
 
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
+    TestBed.overrideComponent(PublicPlanResultsComponent, {
+      set: {
+        styleUrls: [],
+        providers: [
+          { provide: LoadPublicPlanResultsUseCase, useValue: loadUseCase },
+          { provide: InitiatePublicPlanSaveUseCase, useValue: initiateSaveUseCase },
+          { provide: ResumePendingPublicPlanSaveUseCase, useValue: resumePendingSaveUseCase },
+          { provide: PublicPlanResultsPresenter, useValue: presenter }
+        ]
+      }
+    });
+
+    await TestBed.configureTestingModule({
+      imports: [PublicPlanResultsComponent, TranslateModule.forRoot()],
       providers: [
-        PublicPlanResultsComponent,
+        provideRouter([]),
         { provide: ActivatedRoute, useValue: activatedRoute },
         { provide: Router, useValue: router },
         { provide: AuthService, useValue: authService },
         { provide: PublicPlanStore, useValue: publicPlanStore },
         { provide: PUBLIC_PLAN_SESSION_PORT, useValue: publicPlanStore },
         { provide: FlashMessageService, useValue: flashMessage },
-        { provide: LoadPublicPlanResultsUseCase, useValue: loadUseCase },
-        { provide: SavePublicPlanUseCase, useValue: saveUseCase },
-        { provide: PublicPlanResultsPresenter, useValue: mockPresenter },
-        { provide: ChangeDetectorRef, useValue: cdr },
-        { provide: TranslateService, useValue: mockTranslate },
         {
           provide: AppSeoMetaService,
           useValue: { refreshPublicPlanResultsMeta: vi.fn() }
         },
         { provide: UxAnalyticsService, useValue: uxAnalytics }
       ]
-    });
+    }).compileComponents();
 
-    component = TestBed.inject(PublicPlanResultsComponent);
+    const translate = TestBed.inject(TranslateService);
+    translate.setDefaultLang('en');
+    translate.use('en');
+    translate.setTranslation('en', { 'public_plans.title': 'Public plans' });
+
+    fixture = TestBed.createComponent(PublicPlanResultsComponent);
+    component = fixture.componentInstance;
   });
 
   afterEach(() => {
@@ -122,138 +138,120 @@ describe('PublicPlanResultsComponent', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: {
+        open: false,
+        contextTitle: '',
+        contextDescription: '',
+        returnToUrl: ''
+      }
     };
+    const markForCheck = vi.spyOn(
+      (component as unknown as { cdr: { markForCheck: () => void } }).cdr,
+      'markForCheck'
+    );
     component.control = state;
     expect(component.control).toEqual(state);
-    expect(cdr.markForCheck).toHaveBeenCalled();
+    expect(markForCheck).toHaveBeenCalled();
   });
 
-  describe('savePlan', () => {
-    beforeEach(() => {
-      Object.defineProperty(window, 'location', {
-        value: { href: 'http://localhost:4200/public-plans/results?planId=123' },
-        writable: true,
-        configurable: true
-      });
+  it('ngOnInit binds presenter, loads results, and resumes pending save', () => {
+    activatedRoute.snapshot.queryParamMap.get.mockReturnValue('42');
+    authService.user.mockReturnValue({ id: 1, name: 'Test User' });
+    authService.loadCurrentUser.mockReturnValue(of({ id: 1, name: 'Test User' }));
+
+    component.ngOnInit();
+
+    expect(presenter.setView).toHaveBeenCalledWith(component);
+    expect(loadUseCase.execute).toHaveBeenCalledWith({ planId: 42 });
+    expect(resumePendingSaveUseCase.execute).toHaveBeenCalledWith({ isLoggedIn: true });
+  });
+
+  it('delegates savePlan to InitiatePublicPlanSaveUseCase', () => {
+    Object.defineProperty(window, 'location', {
+      value: { href: 'http://localhost:4200/public-plans/results?planId=123' },
+      writable: true,
+      configurable: true
     });
+    authService.user.mockReturnValue(null);
+    activatedRoute.snapshot.queryParamMap.get.mockReturnValue('123');
 
-    it('navigates to /login when user is not authenticated', () => {
-      authService.user.mockReturnValue(null);
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue('123');
-      component.savePlan();
+    component.savePlan();
 
-      expect(router.navigate).toHaveBeenCalledWith(['/login'], {
-        queryParams: { return_to: 'http://localhost:4200/public-plans/results?planId=123' }
-      });
-      expect(localStorage.getItem('agrr_pending_public_plan_save')).toContain('"planId":123');
-      expect(saveUseCase.execute).not.toHaveBeenCalled();
-    });
-
-    it('calls saveUseCase.execute with planId from query params when user is authenticated', () => {
-      authService.user.mockReturnValue({ id: 1, name: 'Test User' });
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue('123');
-
-      component.savePlan();
-
-      expect(saveUseCase.execute).toHaveBeenCalledWith({ planId: 123 });
-    });
-
-    it('calls saveUseCase.execute with planId from store when query param is not available', () => {
-      authService.user.mockReturnValue({ id: 1, name: 'Test User' });
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue(null);
-      publicPlanStore.state.planId = 456;
-
-      component.savePlan();
-
-      expect(saveUseCase.execute).toHaveBeenCalledWith({ planId: 456 });
-    });
-
-    it('shows flash when pending save cannot be stored', () => {
-      authService.user.mockReturnValue(null);
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue('123');
-      const originalLocalStorage = globalThis.localStorage;
-      Object.defineProperty(globalThis, 'localStorage', {
-        configurable: true,
-        value: undefined
-      });
-
-      component.savePlan();
-
-      expect(router.navigate).not.toHaveBeenCalled();
-      expect(mockTranslate.instant).toHaveBeenCalledWith('public_plans.errors.storage_unavailable');
-      expect(flashMessage.show).toHaveBeenCalledWith({
-        type: 'error',
-        text: 'Browser storage is unavailable.'
-      });
-
-      Object.defineProperty(globalThis, 'localStorage', {
-        configurable: true,
-        value: originalLocalStorage
-      });
-    });
-
-    it('shows flash when planId is not available', () => {
-      authService.user.mockReturnValue({ id: 1, name: 'Test User' });
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue(null);
-      publicPlanStore.state.planId = null;
-
-      component.savePlan();
-
-      expect(saveUseCase.execute).not.toHaveBeenCalled();
-      expect(mockTranslate.instant).toHaveBeenCalledWith('public_plans.errors.restart');
-      expect(flashMessage.show).toHaveBeenCalledWith({
-        type: 'error',
-        text: 'Please start over.'
-      });
+    expect(initiateSaveUseCase.execute).toHaveBeenCalledWith({
+      planId: 123,
+      isLoggedIn: false,
+      returnToUrl: 'http://localhost:4200/public-plans/results?planId=123'
     });
   });
 
-  describe('pending save after login', () => {
-    it('runs save once when pending exists after loadCurrentUser without clearing pending storage', () => {
-      authService.user.mockReturnValue({ id: 1, name: 'Test User' });
-      authService.loadCurrentUser.mockReturnValue(of({ id: 1, name: 'Test User' }));
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue('123');
-      localStorage.setItem(
-        'agrr_pending_public_plan_save',
-        JSON.stringify({ planId: 123, at: new Date().toISOString() })
-      );
+  it('opens SignInContextModalHost when sign-in modal control opens', async () => {
+    fixture.detectChanges();
+    component.control = {
+      loading: false,
+      error: null,
+      data: null,
+      savedPrivatePlanId: null,
+      pendingErrorFlash: null,
+      pendingSuccessFlash: null,
+      pendingNavigation: null,
+      signInModal: {
+        open: true,
+        contextTitle: 'Save plan title',
+        contextDescription: 'Save plan description',
+        returnToUrl: 'http://localhost:4200/public-plans/results?planId=123'
+      }
+    };
+    fixture.detectChanges();
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
 
-      component.ngOnInit();
+    const host = fixture.debugElement.query(By.directive(SignInContextModalHostComponent))
+      .componentInstance as SignInContextModalHostComponent;
+    expect(host.open).toBe(true);
+    expect(host.contextTitle).toBe('Save plan title');
+    expect(host.contextDescription).toBe('Save plan description');
+    expect(host.returnToUrl).toBe('http://localhost:4200/public-plans/results?planId=123');
+  });
 
-      expect(saveUseCase.execute).toHaveBeenCalledTimes(1);
-      expect(saveUseCase.execute).toHaveBeenCalledWith({ planId: 123 });
-      expect(localStorage.getItem('agrr_pending_public_plan_save')).toContain('"planId":123');
+  describe('guest preview reload bridge', () => {
+    it('marks unsaved edits for guest and debounces previewReloadToken increment', async () => {
+      vi.useFakeTimers();
+      try {
+        const bridgeFixture = TestBed.createComponent(PublicPlanGuestPreviewReloadBridgeComponent);
+        const bridge = bridgeFixture.componentInstance;
+        bridge.enabled = true;
+        const tokens: number[] = [];
+        const unsaved: boolean[] = [];
+        bridge.reloadTokenChange.subscribe((value) => tokens.push(value));
+        bridge.unsavedEditsChange.subscribe((value) => unsaved.push(value));
+
+        bridge.onPlanMutated();
+        expect(unsaved).toEqual([true]);
+        expect(tokens).toEqual([]);
+
+        vi.advanceTimersByTime(3500);
+        expect(tokens).toEqual([1]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
-    it('does not run pending save twice on repeated ngOnInit', () => {
-      authService.user.mockReturnValue({ id: 1, name: 'Test User' });
-      authService.loadCurrentUser.mockReturnValue(of({ id: 1, name: 'Test User' }));
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue('123');
-      localStorage.setItem(
-        'agrr_pending_public_plan_save',
-        JSON.stringify({ planId: 123, at: new Date().toISOString() })
-      );
+    it('cancels pending preview reload timer on destroy', () => {
+      vi.useFakeTimers();
+      try {
+        const bridgeFixture = TestBed.createComponent(PublicPlanGuestPreviewReloadBridgeComponent);
+        const bridge = bridgeFixture.componentInstance;
+        bridge.enabled = true;
+        const tokens: number[] = [];
+        bridge.reloadTokenChange.subscribe((value) => tokens.push(value));
 
-      component.ngOnInit();
-      component.ngOnInit();
-
-      expect(saveUseCase.execute).toHaveBeenCalledTimes(1);
-    });
-
-    it('saves pending plan id when fallback plan id differs after login', () => {
-      authService.user.mockReturnValue({ id: 1, name: 'Test User' });
-      authService.loadCurrentUser.mockReturnValue(of({ id: 1, name: 'Test User' }));
-      activatedRoute.snapshot.queryParamMap.get.mockReturnValue('456');
-      publicPlanStore.state.planId = 456;
-      localStorage.setItem(
-        'agrr_pending_public_plan_save',
-        JSON.stringify({ planId: 123, at: new Date().toISOString() })
-      );
-
-      component.ngOnInit();
-
-      expect(saveUseCase.execute).toHaveBeenCalledWith({ planId: 123 });
+        bridge.onPlanMutated();
+        bridge.ngOnDestroy();
+        vi.advanceTimersByTime(5000);
+        expect(tokens).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -276,7 +274,8 @@ describe('PublicPlanResultsComponent', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
 
     component.reload();
@@ -300,7 +299,8 @@ describe('PublicPlanResultsComponent', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
 
     component.onRecoveryAction('try_again');
@@ -326,7 +326,8 @@ describe('PublicPlanResultsComponent', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
 
     component.onRecoveryAction('reload');
@@ -346,7 +347,8 @@ describe('PublicPlanResultsComponent', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
 
     component.onRecoveryAction('reload');
@@ -364,7 +366,8 @@ describe('PublicPlanResultsComponent', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
 
     component.reload();
@@ -455,7 +458,8 @@ describe('PublicPlanResultsComponent (template)', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
     fixture.detectChanges();
 
@@ -553,8 +557,12 @@ describe('PublicPlanResultsComponent (template)', () => {
       ]
     })
       .overrideComponent(PublicPlanResultsComponent, {
-        remove: { imports: [PlanGanttClimateShellComponent] },
-        add: { imports: [StubPlanGanttClimateShellComponent] }
+        remove: {
+          imports: [PlanGanttClimateShellComponent, PublicPlanTaskSchedulePreviewComponent]
+        },
+        add: {
+          imports: [StubPlanGanttClimateShellComponent, StubPublicPlanTaskSchedulePreviewComponent]
+        }
       })
       .compileComponents();
 
@@ -600,7 +608,8 @@ describe('PublicPlanResultsComponent (template)', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
     fixture.detectChanges();
 
@@ -611,11 +620,17 @@ describe('PublicPlanResultsComponent (template)', () => {
     expect(saveCta.textContent).toContain('この計画を無料で保存');
 
     saveCta.click();
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
 
     expect(localStorage.getItem('agrr_pending_public_plan_save')).toContain('"planId":1');
-    expect(navigateSpy).toHaveBeenCalledWith(['/login'], {
-      queryParams: { return_to: 'http://localhost:4200/public-plans/results?planId=1' }
-    });
+    expect(fixture.componentInstance.control.signInModal.open).toBe(true);
+    expect(fixture.componentInstance.control.signInModal.returnToUrl).toBe(
+      'http://localhost:4200/public-plans/results?planId=1'
+    );
+    const host = fixture.debugElement.query(By.directive(SignInContextModalHostComponent))
+      .componentInstance as SignInContextModalHostComponent;
+    expect(host.open).toBe(true);
+    expect(navigateSpy).not.toHaveBeenCalled();
   });
 
   it('places gantt before private preview and next steps for guests', async () => {
@@ -673,8 +688,12 @@ describe('PublicPlanResultsComponent (template)', () => {
       ]
     })
       .overrideComponent(PublicPlanResultsComponent, {
-        remove: { imports: [PlanGanttClimateShellComponent] },
-        add: { imports: [StubPlanGanttClimateShellComponent] }
+        remove: {
+          imports: [PlanGanttClimateShellComponent, PublicPlanTaskSchedulePreviewComponent]
+        },
+        add: {
+          imports: [StubPlanGanttClimateShellComponent, StubPublicPlanTaskSchedulePreviewComponent]
+        }
       })
       .compileComponents();
 
@@ -752,7 +771,8 @@ describe('PublicPlanResultsComponent (template)', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
     fixture.detectChanges();
 
@@ -830,8 +850,12 @@ describe('PublicPlanResultsComponent (template)', () => {
       ]
     })
       .overrideComponent(PublicPlanResultsComponent, {
-        remove: { imports: [PlanGanttClimateShellComponent] },
-        add: { imports: [StubPlanGanttClimateShellComponent] }
+        remove: {
+          imports: [PlanGanttClimateShellComponent, PublicPlanTaskSchedulePreviewComponent]
+        },
+        add: {
+          imports: [StubPlanGanttClimateShellComponent, StubPublicPlanTaskSchedulePreviewComponent]
+        }
       })
       .compileComponents();
 
@@ -874,7 +898,8 @@ describe('PublicPlanResultsComponent (template)', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
     fixture.detectChanges();
 
@@ -948,8 +973,12 @@ describe('PublicPlanResultsComponent (template)', () => {
       ]
     })
       .overrideComponent(PublicPlanResultsComponent, {
-        remove: { imports: [PlanGanttClimateShellComponent] },
-        add: { imports: [StubPlanGanttClimateShellComponent] }
+        remove: {
+          imports: [PlanGanttClimateShellComponent, PublicPlanTaskSchedulePreviewComponent]
+        },
+        add: {
+          imports: [StubPlanGanttClimateShellComponent, StubPublicPlanTaskSchedulePreviewComponent]
+        }
       })
       .compileComponents();
 
@@ -1027,7 +1056,8 @@ describe('PublicPlanResultsComponent (template)', () => {
       savedPrivatePlanId: null,
       pendingErrorFlash: null,
       pendingSuccessFlash: null,
-      pendingNavigation: null
+      pendingNavigation: null,
+      signInModal: emptySignInModal()
     };
     fixture.detectChanges();
 

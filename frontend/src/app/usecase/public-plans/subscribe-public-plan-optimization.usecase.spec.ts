@@ -78,4 +78,22 @@ describe('SubscribePublicPlanOptimizationUseCase', () => {
 
     expect(outputPort.presentConnectionLost).toHaveBeenCalledTimes(1);
   });
+
+  it('unsubscribes previous channel when execute is called again', () => {
+    const { useCase, channel } = createHarness();
+
+    useCase.execute({ planId: 12 });
+    useCase.execute({ planId: 12 });
+
+    expect(channel.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsubscribes active channel via unsubscribe()', () => {
+    const { useCase, channel } = createHarness();
+
+    useCase.execute({ planId: 12 });
+    useCase.unsubscribe();
+
+    expect(channel.unsubscribe).toHaveBeenCalledTimes(1);
+  });
 });

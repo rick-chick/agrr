@@ -1,4 +1,4 @@
-export type InAppBrowserKind =
+type InAppBrowserKind =
   | 'line'
   | 'instagram'
   | 'facebook'

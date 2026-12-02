@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PublicPlanResultsPresenter } from './public-plan-results.presenter';
 import { PublicPlanResultsView, PublicPlanResultsViewState } from '../../components/public-plans/public-plan-results.view';
-import { consumePlanPostSaveOnboardingPending } from '../../domain/plans/plan-post-save-onboarding';
+import { TranslateModule } from '@ngx-translate/core';
 
 describe('PublicPlanResultsPresenter', () => {
   let presenter: PublicPlanResultsPresenter;
@@ -13,6 +13,7 @@ describe('PublicPlanResultsPresenter', () => {
     TestBed.resetTestingModule();
 
     TestBed.configureTestingModule({
+      imports: [TranslateModule.forRoot()],
       providers: [PublicPlanResultsPresenter]
     });
 
@@ -27,7 +28,13 @@ data: null,
           savedPrivatePlanId: null,
           pendingErrorFlash: null,
           pendingSuccessFlash: null,
-          pendingNavigation: null
+          pendingNavigation: null,
+          signInModal: {
+            open: false,
+            contextTitle: '',
+            contextDescription: '',
+            returnToUrl: ''
+          }
         };
       },
       set control(value: PublicPlanResultsViewState) {
@@ -55,7 +62,6 @@ data: null,
         type: 'success',
         text: 'Plan saved successfully'
       });
-      expect(consumePlanPostSaveOnboardingPending(99)).toBe(true);
     });
 
     it('stores null saved private plan id when cultivation_plan_id is absent', () => {
@@ -92,7 +98,13 @@ data: { id: 1 } as never,
         savedPrivatePlanId: null,
         pendingErrorFlash: null,
         pendingSuccessFlash: null,
-        pendingNavigation: null
+        pendingNavigation: null,
+        signInModal: {
+          open: false,
+          contextTitle: '',
+          contextDescription: '',
+          returnToUrl: ''
+        }
       };
 
       presenter.onError({ message: 'Failed to save plan' });
@@ -117,6 +129,45 @@ data: { id: 1 } as never,
       expect(lastControl!.loading).toBe(false);
       expect(lastControl!.error).toBe('common.backend_warmup.database');
       expect(lastControl!.data).toBeNull();
+    });
+  });
+
+  describe('InitiatePublicPlanSaveOutputPort', () => {
+    it('opens sign-in modal with returnToUrl from caller', () => {
+      const returnToUrl = 'https://agrr.net/public-plans/results?planId=7';
+
+      presenter.presentSignInRequired({ returnToUrl });
+
+      expect(lastControl!.signInModal).toEqual({
+        open: true,
+        contextTitle: 'public_plans.results.sign_in_modal.save_plan_title',
+        contextDescription: 'public_plans.results.sign_in_modal.save_plan_description',
+        returnToUrl
+      });
+    });
+
+    it('preserves other control fields when opening sign-in modal', () => {
+      lastControl = {
+        loading: false,
+        error: null,
+        data: { id: 1 } as never,
+        savedPrivatePlanId: null,
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        signInModal: {
+          open: false,
+          contextTitle: '',
+          contextDescription: '',
+          returnToUrl: ''
+        }
+      };
+
+      presenter.presentSignInRequired({ returnToUrl: 'https://example.com/same-page' });
+
+      expect(lastControl!.data).toEqual({ id: 1 });
+      expect(lastControl!.signInModal.returnToUrl).toBe('https://example.com/same-page');
+      expect(lastControl!.signInModal.open).toBe(true);
     });
   });
 });
