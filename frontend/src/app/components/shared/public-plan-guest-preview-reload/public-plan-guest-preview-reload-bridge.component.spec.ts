@@ -1,0 +1,48 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PublicPlanGuestPreviewReloadBridgeComponent } from './public-plan-guest-preview-reload-bridge.component';
+
+describe('PublicPlanGuestPreviewReloadBridgeComponent', () => {
+  let component: PublicPlanGuestPreviewReloadBridgeComponent;
+  let fixture: ComponentFixture<PublicPlanGuestPreviewReloadBridgeComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [PublicPlanGuestPreviewReloadBridgeComponent]
+    }).compileComponents();
+    fixture = TestBed.createComponent(PublicPlanGuestPreviewReloadBridgeComponent);
+    component = fixture.componentInstance;
+    component.enabled = true;
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('debounces reload token for enabled guest mutations', () => {
+    vi.useFakeTimers();
+    const tokens: number[] = [];
+    const unsaved: boolean[] = [];
+    component.reloadTokenChange.subscribe((value) => tokens.push(value));
+    component.unsavedEditsChange.subscribe((value) => unsaved.push(value));
+
+    component.onPlanMutated();
+    expect(unsaved).toEqual([true]);
+    expect(tokens).toEqual([]);
+
+    vi.advanceTimersByTime(3500);
+    expect(tokens).toEqual([1]);
+  });
+
+  it('cancels pending reload on destroy', () => {
+    vi.useFakeTimers();
+    const tokens: number[] = [];
+    component.reloadTokenChange.subscribe((value) => tokens.push(value));
+
+    component.onPlanMutated();
+    component.ngOnDestroy();
+    vi.advanceTimersByTime(5000);
+    expect(tokens).toEqual([]);
+  });
+});

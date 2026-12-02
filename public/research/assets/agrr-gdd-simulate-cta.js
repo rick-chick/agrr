@@ -8,6 +8,24 @@
   var INLINE_CTA_CLASS = 'agrr-gdd-simulate-cta';
   var MOBILE_BREAKPOINT_PX = 960;
 
+  var ENTRY_SCHEDULE_CROP_IDS = {
+    tomato: 1,
+    potato: 2,
+    onion: 3,
+    cabbage: 4,
+    carrot: 5,
+    lettuce: 6,
+    spinach: 7,
+    eggplant: 8,
+    cucumber: 9,
+    bell_pepper: 10,
+    radish: 11,
+    broccoli: 12,
+    chinese_cabbage: 13,
+    corn: 14,
+    pumpkin: 15
+  };
+
   var CROP_LABELS = {
     tomato: { ja: 'トマト', en: 'Tomato' },
     potato: { ja: 'じゃがいも', en: 'Potato' },
@@ -32,12 +50,26 @@
     );
   }
 
+  function isEntrySchedulePage() {
+    return /\/(npk_absorption|major_pests)(\.html)?$/.test(window.location.pathname);
+  }
+
+  function isCtaTargetPage() {
+    return isResearchRequirementsPage() || isEntrySchedulePage();
+  }
+
   function pageTypeFromPath() {
     if (/\/temperature_requirements/.test(window.location.pathname)) {
       return 'temperature';
     }
     if (/\/gdd_requirements/.test(window.location.pathname)) {
       return 'gdd';
+    }
+    if (/\/npk_absorption/.test(window.location.pathname)) {
+      return 'npk';
+    }
+    if (/\/major_pests/.test(window.location.pathname)) {
+      return 'pests';
     }
     return null;
   }
@@ -49,6 +81,19 @@
 
   function isEnglishPage() {
     return /\/research\/en\//.test(window.location.pathname);
+  }
+
+  function buildEntryScheduleHref(slug, utmMedium) {
+    var cropId = ENTRY_SCHEDULE_CROP_IDS[slug];
+    if (!cropId) return null;
+    var params = [];
+    if (utmMedium) {
+      params.push('utm_source=research');
+      params.push('utm_medium=' + encodeURIComponent(utmMedium));
+      params.push('utm_content=' + encodeURIComponent(slug));
+    }
+    var query = params.length ? '?' + params.join('&') : '';
+    return '/entry-schedule/crop/' + cropId + query;
   }
 
   function buildPublicPlanHref(slug, utmMedium) {
@@ -83,6 +128,37 @@
     return { title: title, body: body, button: button };
   }
 
+  function buildEntryScheduleSidebarCopy(slug, pageType) {
+    var labels = CROP_LABELS[slug];
+    if (!labels) return null;
+    var en = isEnglishPage();
+    var cropLabel = en ? labels.en : labels.ja;
+    var title = en ? 'Seasonal crop guide' : '栽培時期の目安';
+    var body;
+    if (pageType === 'npk') {
+      body = en
+        ? 'See a field-ready timeline for ' + cropLabel + ' nutrients and tasks — no wait.'
+        : cropLabel + 'の栄養と作業の目安を、待ち時間なくすぐ確認できます。';
+    } else {
+      body = en
+        ? 'Browse ' + cropLabel + ' pest risks and seasonal tasks instantly.'
+        : cropLabel + 'の病害虫と季節作業を、すぐに閲覧できます。';
+    }
+    var button = en ? 'View guide →' : '栽培ガイドを見る →';
+    return { title: title, body: body, button: button };
+  }
+
+  function buildEntryScheduleMobileCopy(slug) {
+    var labels = CROP_LABELS[slug];
+    if (!labels) return null;
+    var en = isEnglishPage();
+    var cropLabel = en ? labels.en : labels.ja;
+    return {
+      label: en ? cropLabel + ' seasonal guide (instant)' : cropLabel + 'の栽培時期ガイド（すぐ見る）',
+      button: en ? 'View guide →' : 'ガイドを見る →'
+    };
+  }
+
   function buildMobileCopy(slug) {
     var labels = CROP_LABELS[slug];
     if (!labels) return null;
@@ -100,12 +176,24 @@
     });
   }
 
+  function buildCtaKey(slug, pageType) {
+    return slug + ':' + pageType + ':' + (isEnglishPage() ? 'en' : 'ja');
+  }
+
   function buildSidebarCta(slug, pageType) {
-    var copy = buildSidebarCopy(slug, pageType);
-    if (!copy) return null;
-    var href = buildPublicPlanHref(slug, 'temp_sidebar');
+    var copy;
+    var href;
+    if (pageType === 'npk' || pageType === 'pests') {
+      copy = buildEntryScheduleSidebarCopy(slug, pageType);
+      href = buildEntryScheduleHref(slug, pageType + '_sidebar');
+    } else {
+      copy = buildSidebarCopy(slug, pageType);
+      href = buildPublicPlanHref(slug, 'temp_sidebar');
+    }
+    if (!copy || !href) return null;
     var box = document.createElement('aside');
     box.className = SIDEBAR_CTA_CLASS;
+    box.setAttribute('data-cta-key', buildCtaKey(slug, pageType));
     box.setAttribute('role', 'complementary');
     box.innerHTML =
       '<p class="' +
@@ -126,12 +214,20 @@
     return box;
   }
 
-  function buildMobileCta(slug) {
-    var copy = buildMobileCopy(slug);
-    if (!copy) return null;
-    var href = buildPublicPlanHref(slug, 'temp_mobile');
+  function buildMobileCta(slug, pageType) {
+    var copy;
+    var href;
+    if (pageType === 'npk' || pageType === 'pests') {
+      copy = buildEntryScheduleMobileCopy(slug);
+      href = buildEntryScheduleHref(slug, pageType + '_mobile');
+    } else {
+      copy = buildMobileCopy(slug);
+      href = buildPublicPlanHref(slug, 'temp_mobile');
+    }
+    if (!copy || !href) return null;
     var bar = document.createElement('div');
     bar.className = MOBILE_CTA_CLASS;
+    bar.setAttribute('data-cta-key', buildCtaKey(slug, pageType));
     bar.setAttribute('role', 'region');
     bar.setAttribute('aria-label', copy.label);
     bar.innerHTML =
@@ -155,15 +251,26 @@
 
   function injectSidebarCta(slug, pageType) {
     var sidebar = findSidebar();
-    if (!sidebar || sidebar.querySelector('.' + SIDEBAR_CTA_CLASS)) return;
+    if (!sidebar) return;
+    var expectedKey = buildCtaKey(slug, pageType);
+    var existing = sidebar.querySelector('.' + SIDEBAR_CTA_CLASS);
+    if (existing) {
+      if (existing.getAttribute('data-cta-key') === expectedKey) return;
+      existing.remove();
+    }
     var cta = buildSidebarCta(slug, pageType);
     if (!cta) return;
     sidebar.appendChild(cta);
   }
 
-  function injectMobileCta(slug) {
-    if (document.querySelector('.' + MOBILE_CTA_CLASS)) return;
-    var cta = buildMobileCta(slug);
+  function injectMobileCta(slug, pageType) {
+    var expectedKey = buildCtaKey(slug, pageType);
+    var existing = document.querySelector('.' + MOBILE_CTA_CLASS);
+    if (existing) {
+      if (existing.getAttribute('data-cta-key') === expectedKey) return;
+      existing.remove();
+    }
+    var cta = buildMobileCta(slug, pageType);
     if (!cta) return;
     document.body.appendChild(cta);
   }
@@ -181,7 +288,7 @@
   }
 
   function inject() {
-    if (!isResearchRequirementsPage()) {
+    if (!isCtaTargetPage()) {
       removeResearchCtas();
       return;
     }
@@ -190,11 +297,11 @@
     if (!slug || !pageType) return;
 
     var doc = document.querySelector('.vp-doc');
-    if (doc) {
+    if (doc && (pageType === 'temperature' || pageType === 'gdd')) {
       hideInlineCtas(doc);
     }
     injectSidebarCta(slug, pageType);
-    injectMobileCta(slug);
+    injectMobileCta(slug, pageType);
   }
 
   function scheduleInject() {

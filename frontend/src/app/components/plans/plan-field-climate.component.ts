@@ -91,7 +91,7 @@ type StageTemperatureBand = {
               }}
             </p>
           }
-          @if (planId && fieldCultivationId) {
+          @if (planType === 'private' && planId && fieldCultivationId) {
             <a
               class="plan-field-climate__task-schedule-link"
               [routerLink]="['/plans', planId, 'task_schedule']"

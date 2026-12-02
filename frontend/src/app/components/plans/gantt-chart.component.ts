@@ -592,6 +592,7 @@ export class GanttChartComponent
   }>();
   @Output() visibleRangeChange = new EventEmitter<GanttVisibleRange>();
   @Output() adjustOrchestrationStarted = new EventEmitter<void>();
+  @Output() planMutated = new EventEmitter<void>();
 
   @ViewChild('container') container!: ElementRef<HTMLDivElement>;
   @ViewChild('svg') svgElement!: ElementRef<SVGSVGElement>;
@@ -1839,6 +1840,10 @@ export class GanttChartComponent
     this.showOptimizationLock = false;
     this.clearPlanMutationStaleLock();
     this.scheduleDetectChanges();
+  }
+
+  notifyPlanMutated(): void {
+    this.planMutated.emit();
   }
 
   updateChartOnly(): void {

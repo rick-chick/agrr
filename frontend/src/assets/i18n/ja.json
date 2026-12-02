@@ -1979,7 +1979,14 @@
         "reload": "再読み込み",
         "connection_lost": "接続が切断されました。しばらくしてからやり直してください。"
       },
-      "status_badge_failed": "作成失敗"
+      "status_badge_failed": "作成失敗",
+      "auto_save": {
+        "lead": "計算が終わったら自動でマイプランに保存できます",
+        "cta": "ログインして完了後に自動保存",
+        "status_active": "ログイン済み：最適化完了後に自動でマイプランへ保存されます",
+        "modal_title": "最適化完了後に自動でマイプランへ保存",
+        "modal_description": "この画面に戻って結果をそのまま保存します。"
+      }
     },
     "results": {
       "breadcrumb": "結果",
@@ -2027,6 +2034,21 @@
       "gantt_save": {
         "cta": "この計画を無料で保存",
         "hint": "ログイン後、自動でマイプランに保存されます"
+      },
+      "task_schedule_preview": {
+        "title": "作業予定のプレビュー",
+        "lead": "この計画から自動生成された作業予定の一部を表示しています。",
+        "remaining": "全 {{count}} 件の作業予定と記録を使う（無料保存）",
+        "cta": "無料でマイプランに保存",
+        "locked_placeholder": "保存後に全件表示"
+      },
+      "unsaved_edits_banner": {
+        "message": "編集した内容は閉じると失われます — 無料でマイプランに保存",
+        "cta": "保存する"
+      },
+      "sign_in_modal": {
+        "save_plan_title": "この計画を無料でマイプランに保存",
+        "save_plan_description": "ログインすると、編集したガントも含めて自動で保存されます。"
       },
       "crop_palette": {
         "title": "作物を追加",
@@ -4298,6 +4320,10 @@
       "accept": "同意する",
       "reject": "拒否する"
     },
+    "sign_in_context_modal": {
+      "default_title": "無料でサインイン",
+      "cancel": "あとで"
+    },
     "region_select": {
       "label": "地域",
       "blank": "選択してください",
@@ -4376,7 +4402,9 @@
     "ctaCropSetup": "作物マスタを整備する",
     "signinCallout": {
       "lead": "無料アカウントで保存すると、自分の圃場管理や作業記録・天候リスケまで続けられます。",
-      "cta": "無料で始める / ログイン"
+      "cta": "無料で始める / ログイン",
+      "modal_title": "{{cropName}}の栽培管理・作業記録を始める",
+      "modal_description": "ログイン後、この栽培時期の目安ページに戻ります。"
     },
     "steps": {
       "farm": "農場",

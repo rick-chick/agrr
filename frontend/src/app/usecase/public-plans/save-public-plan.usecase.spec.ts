@@ -1,12 +1,22 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { TranslateService } from '@ngx-translate/core';
 import { SavePublicPlanUseCase } from './save-public-plan.usecase';
 import { PublicPlanGateway, SavePublicPlanResponse } from './public-plan-gateway';
 import { SavePublicPlanOutputPort } from './save-public-plan.output-port';
+import { SavePublicPlanSuccessDto } from './save-public-plan.dtos';
+import {
+  clearPendingPublicPlanSave,
+  peekPendingPublicPlanSave,
+  setPendingPublicPlanSave
+} from '../../services/public-plans/pending-public-plan-save';
 
 describe('SavePublicPlanUseCase', () => {
+  afterEach(() => {
+    clearPendingPublicPlanSave();
+    sessionStorage.clear();
+  });
   const mockTranslate: TranslateService = {
     instant: vi.fn((key: string) => {
       if (key === 'public_plans.save.success') {
@@ -35,13 +45,14 @@ describe('SavePublicPlanUseCase', () => {
       getFarms: vi.fn(() => of([])),
       getCrops: vi.fn(() => of([])),
       createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn(() => of(response))
     };
 
-    let receivedDto: { message: string; plan_reused?: boolean } | null = null;
+    let receivedDto: SavePublicPlanSuccessDto | null = null;
     const outputPort: SavePublicPlanOutputPort = {
       present: (dto) => {
-        receivedDto = dto as { message: string; plan_reused?: boolean };
+        receivedDto = dto;
       },
       onError: () => {}
     };
@@ -52,7 +63,27 @@ describe('SavePublicPlanUseCase', () => {
     expect(receivedDto).not.toBeNull();
     expect(receivedDto!.message).toBe('Plan saved successfully');
     expect(receivedDto!.plan_reused).toBe(false);
+    expect(receivedDto!.resolvedHandoffPlanId).toBeNull();
     expect(gateway.savePlan).toHaveBeenCalledWith(123);
+  });
+
+  it('clears pending public plan save after successful save', () => {
+    setPendingPublicPlanSave(123);
+    const response: SavePublicPlanResponse = { success: true, cultivation_plan_id: 99 };
+    const gateway: PublicPlanGateway = {
+      getFarms: vi.fn(() => of([])),
+      getCrops: vi.fn(() => of([])),
+      createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
+      savePlan: vi.fn(() => of(response))
+    };
+    const outputPort: SavePublicPlanOutputPort = {
+      present: () => {},
+      onError: () => {}
+    };
+    const useCase = new SavePublicPlanUseCase(outputPort, gateway, mockTranslate);
+    useCase.execute({ planId: 123 });
+    expect(peekPendingPublicPlanSave()).toBeNull();
   });
 
   it('calls outputPort.present with reused message when plan_reused is true', () => {
@@ -66,6 +97,7 @@ describe('SavePublicPlanUseCase', () => {
       getFarms: vi.fn(() => of([])),
       getCrops: vi.fn(() => of([])),
       createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn(() => of(response))
     };
 
@@ -100,6 +132,7 @@ describe('SavePublicPlanUseCase', () => {
       getFarms: vi.fn(() => of([])),
       getCrops: vi.fn(() => of([])),
       createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn(() => of(response))
     };
 
@@ -123,6 +156,7 @@ describe('SavePublicPlanUseCase', () => {
       getFarms: vi.fn(() => of([])),
       getCrops: vi.fn(() => of([])),
       createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn(() =>
         throwError(
           () =>
@@ -156,6 +190,7 @@ describe('SavePublicPlanUseCase', () => {
       getFarms: vi.fn(() => of([])),
       getCrops: vi.fn(() => of([])),
       createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn(() =>
         throwError(
           () =>
@@ -186,6 +221,7 @@ describe('SavePublicPlanUseCase', () => {
       getFarms: vi.fn(() => of([])),
       getCrops: vi.fn(() => of([])),
       createPlan: vi.fn(() => of({ plan_id: 0 })),
+      getTaskSchedulePreview: vi.fn(),
       savePlan: vi.fn(() => throwError(() => new Error('Network error')))
     };
 

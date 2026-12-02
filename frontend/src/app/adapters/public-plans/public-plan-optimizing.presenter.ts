@@ -5,6 +5,7 @@ import { OptimizationFailureCategory } from '../../services/ux-analytics.events'
 import { UxAnalyticsService } from '../../services/ux-analytics.service';
 import { SubscribePublicPlanOptimizationOutputPort } from '../../usecase/public-plans/subscribe-public-plan-optimization.output-port';
 import { PublicPlanOptimizationMessageDto } from '../../usecase/public-plans/subscribe-public-plan-optimization.dtos';
+import { SyncPublicPlanAutoSavePendingOutputPort } from '../../usecase/public-plans/sync-public-plan-auto-save-pending.output-port';
 
 const PHASE_FAILED_PREFIX = 'models.cultivation_plan.phase_failed.';
 const PHASE_FAILED_DEFAULT_KEY = `${PHASE_FAILED_PREFIX}default`;
@@ -12,7 +13,7 @@ const PHASES_COMPLETED_KEY = 'models.cultivation_plan.phases.completed';
 
 @Injectable()
 export class PublicPlanOptimizingPresenter
-  implements SubscribePublicPlanOptimizationOutputPort
+  implements SubscribePublicPlanOptimizationOutputPort, SyncPublicPlanAutoSavePendingOutputPort
 {
   private view: PublicPlanOptimizingView | null = null;
 
@@ -227,7 +228,8 @@ export class PublicPlanOptimizingPresenter
       progress: typeof dto.progress === 'number' ? dto.progress : prev.progress,
       phaseMessage: nextPhaseMessage,
       failureHint,
-      failureCategory
+      failureCategory,
+      pendingAutoSaveActive: prev.pendingAutoSaveActive
     };
     if (nextStatus === 'completed') {
       this.view.onOptimizationCompleted?.();
@@ -252,7 +254,16 @@ export class PublicPlanOptimizingPresenter
       progress: prev.progress,
       phaseMessage,
       failureHint,
-      failureCategory: 'connection_lost'
+      failureCategory: 'connection_lost',
+      pendingAutoSaveActive: prev.pendingAutoSaveActive
+    };
+  }
+
+  presentActive(active: boolean): void {
+    if (!this.view) throw new Error('Presenter: view not set');
+    this.view.control = {
+      ...this.view.control,
+      pendingAutoSaveActive: active
     };
   }
 }

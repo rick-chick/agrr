@@ -92,6 +92,7 @@ export class GanttChartPresenter implements LoadGanttPlanDataOutputPort, RunGant
       }
     }
 
+    this.view.notifyPlanMutated();
     const onSuccess = options.onSuccess ?? ((data) => this.view!.applyRefreshedPlanData(data));
     onSuccess(outcome.data);
   }

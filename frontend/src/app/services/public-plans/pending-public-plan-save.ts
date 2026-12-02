@@ -1,14 +1,10 @@
+import type { PendingPublicPlanSave } from '../../domain/public-plans/pending-public-plan-save';
 import {
   PENDING_PUBLIC_PLAN_SAVE_STORAGE_KEY,
   readBrowserStorageItem,
   removeBrowserStorageItem,
   writeBrowserStorageItem
 } from './public-plan-browser-storage';
-
-export interface PendingPublicPlanSave {
-  planId: number;
-  at: string;
-}
 
 export function setPendingPublicPlanSave(planId: number): boolean {
   const payload: PendingPublicPlanSave = {

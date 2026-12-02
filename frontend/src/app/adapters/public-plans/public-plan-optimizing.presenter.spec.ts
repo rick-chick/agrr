@@ -68,7 +68,7 @@ describe('PublicPlanOptimizingPresenter', () => {
   beforeEach(() => {
     uxAnalytics = { trackOptimizationLifecycle: vi.fn() };
     onCompletedSpy = vi.fn<() => void>();
-    lastControl = { status: 'pending', progress: 0, phaseMessage: '' };
+    lastControl = { status: 'pending', progress: 0, phaseMessage: '', pendingAutoSaveActive: false };
     view = {
       get control(): PublicPlanOptimizingViewState {
         return lastControl;
