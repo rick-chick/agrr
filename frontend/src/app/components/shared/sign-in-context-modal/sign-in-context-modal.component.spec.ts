@@ -101,6 +101,39 @@ describe('SignInContextModalComponent', () => {
     expect(form.getAttribute('action')).toMatch(/\/auth\/google_oauth2\?return_to=/);
   });
 
+  it('keeps public plan results as direct OAuth return_to', () => {
+    const results = `${origin}/public-plans/results?planId=42`;
+    component.returnToUrl = results;
+    component.open = true;
+    fixture.detectChanges();
+    const action = fixture.nativeElement
+      .querySelector('form.google-oauth-form')
+      ?.getAttribute('action');
+    expect(action).toContain(encodeURIComponent(results));
+    expect(action).not.toContain('_post_login');
+  });
+
+  it('hubs auth-required return_to through _post_login on OAuth start', () => {
+    component.returnToUrl = `${origin}/plans?tab=1`;
+    component.open = true;
+    fixture.detectChanges();
+    const action = decodeURIComponent(
+      fixture.nativeElement.querySelector('form.google-oauth-form')?.getAttribute('action') ?? ''
+    );
+    expect(action).toContain('_post_login=');
+    expect(action).toContain(encodeURIComponent('/plans?tab=1'));
+  });
+
+  it('dismisses when backdrop is clicked', () => {
+    const closedSpy = vi.fn();
+    component.closed.subscribe(closedSpy);
+    component.open = true;
+    fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    dialog.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(closedSpy).toHaveBeenCalled();
+  });
+
   it('emits closed when cancel is clicked', () => {
     const closedSpy = vi.fn();
     component.closed.subscribe(closedSpy);
@@ -130,5 +163,40 @@ describe('SignInContextModalComponent', () => {
     component.returnToUrl = null;
     await (component as unknown as { copyLoginPageUrl: () => Promise<void> }).copyLoginPageUrl();
     expect(writeText).toHaveBeenCalledWith(`${origin}/public-plans/results?planId=1`);
+  });
+});
+
+describe('SignInContextModalComponent in-app browser', () => {
+  let fixture: ComponentFixture<SignInContextModalComponent>;
+
+  beforeEach(async () => {
+    vi.stubGlobal('window', {
+      location: { href: 'http://localhost:4200/login', pathname: '/login', origin },
+      navigator: { userAgent: 'Line/14.0' }
+    });
+    vi.stubGlobal('navigator', { userAgent: 'Line/14.0', clipboard: { writeText: vi.fn() } });
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    HTMLDialogElement.prototype.close = vi.fn();
+
+    await TestBed.configureTestingModule({
+      imports: [
+        SignInContextModalComponent,
+        TranslateModule.forRoot({
+          loader: { provide: TranslateLoader, useClass: DummyLoader }
+        })
+      ]
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(SignInContextModalComponent);
+    fixture.componentInstance.open = true;
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('shows in-app browser guidance banner for Line WebView', () => {
+    expect(fixture.nativeElement.querySelector('.login-in-app-banner')).toBeTruthy();
   });
 });
