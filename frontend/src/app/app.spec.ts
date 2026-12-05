@@ -250,5 +250,55 @@ describe('App', () => {
       expect(trackAdsConversion).not.toHaveBeenCalled();
       expect(router.navigateByUrl).not.toHaveBeenCalled();
     });
+
+    it('navigates to _post_login without requiring _agrr_oauth when user is signed in', async () => {
+      const postLoginPath = '/plans/42';
+      const { router, flashShow } = await setupAppTestBed({
+        routerUrl: `/?${POST_LOGIN_QUERY_PARAM}=${encodeURIComponent(postLoginPath)}`,
+        authUser: { id: 1 }
+      });
+
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      flushDaemonWakeup();
+      await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalled());
+
+      expect(flashShow).not.toHaveBeenCalled();
+      const navigateByUrl = vi.mocked(router.navigateByUrl);
+      const lastCall = navigateByUrl.mock.calls.at(-1);
+      expect((lastCall![0] as UrlTree).toString()).toBe(postLoginPath);
+    });
+
+    it('prefixes _post_login target with slash when hub omits it', async () => {
+      const { router } = await setupAppTestBed({
+        routerUrl: `/?${POST_LOGIN_QUERY_PARAM}=${encodeURIComponent('plans/7')}`,
+        authUser: { id: 1 }
+      });
+
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      flushDaemonWakeup();
+      await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalled());
+
+      const lastCall = vi.mocked(router.navigateByUrl).mock.calls.at(-1);
+      expect((lastCall![0] as UrlTree).toString()).toBe('/plans/7');
+    });
+
+    it('strips _agrr_oauth without flash or ads when session is not loaded yet', async () => {
+      const { router, flashShow, trackAdsConversion } = await setupAppTestBed({
+        routerUrl: '/?_agrr_oauth=1',
+        authUser: null
+      });
+
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      flushDaemonWakeup();
+      await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalled());
+
+      expect(flashShow).not.toHaveBeenCalled();
+      expect(trackAdsConversion).not.toHaveBeenCalled();
+      const tree = vi.mocked(router.navigateByUrl).mock.calls.at(-1)![0] as UrlTree;
+      expect(tree.queryParams['_agrr_oauth']).toBeUndefined();
+    });
   });
 });

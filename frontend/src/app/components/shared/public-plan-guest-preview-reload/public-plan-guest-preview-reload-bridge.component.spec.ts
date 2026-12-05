@@ -45,4 +45,34 @@ describe('PublicPlanGuestPreviewReloadBridgeComponent', () => {
     vi.advanceTimersByTime(5000);
     expect(tokens).toEqual([]);
   });
+
+  it('ignores mutations when disabled', () => {
+    vi.useFakeTimers();
+    component.enabled = false;
+    const tokens: number[] = [];
+    const unsaved: boolean[] = [];
+    component.reloadTokenChange.subscribe((value) => tokens.push(value));
+    component.unsavedEditsChange.subscribe((value) => unsaved.push(value));
+
+    component.onPlanMutated();
+    vi.advanceTimersByTime(5000);
+
+    expect(unsaved).toEqual([]);
+    expect(tokens).toEqual([]);
+  });
+
+  it('coalesces rapid mutations into one reload token', () => {
+    vi.useFakeTimers();
+    const tokens: number[] = [];
+    component.reloadTokenChange.subscribe((value) => tokens.push(value));
+
+    component.onPlanMutated();
+    vi.advanceTimersByTime(1000);
+    component.onPlanMutated();
+    vi.advanceTimersByTime(1000);
+    component.onPlanMutated();
+    vi.advanceTimersByTime(3500);
+
+    expect(tokens).toEqual([1]);
+  });
 });

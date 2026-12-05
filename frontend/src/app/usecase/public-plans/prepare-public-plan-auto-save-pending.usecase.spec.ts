@@ -16,4 +16,20 @@ describe('PreparePublicPlanAutoSavePendingUseCase', () => {
     const useCase = new PreparePublicPlanAutoSavePendingUseCase();
     expect(useCase.execute(0)).toEqual({ ok: false, reason: 'invalid_plan' });
   });
+
+  it('reports storage_unavailable when browser storage cannot persist', () => {
+    const originalLocalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: undefined
+    });
+
+    const useCase = new PreparePublicPlanAutoSavePendingUseCase();
+    expect(useCase.execute(5)).toEqual({ ok: false, reason: 'storage_unavailable' });
+
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: originalLocalStorage
+    });
+  });
 });
