@@ -58,4 +58,31 @@ describe('InitiatePublicPlanSaveUseCase', () => {
       message: 'public_plans.errors.restart'
     });
   });
+
+  it('reports storage_unavailable when guest cannot persist pending save', () => {
+    const originalLocalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: undefined
+    });
+
+    const saveUseCase = { execute: vi.fn() } as unknown as SavePublicPlanUseCase;
+    const output: InitiatePublicPlanSaveOutputPort = {
+      presentSignInRequired: vi.fn(),
+      presentError: vi.fn()
+    };
+
+    const useCase = new InitiatePublicPlanSaveUseCase(output, saveUseCase, mockTranslate);
+    useCase.execute({ planId: 12, isLoggedIn: false });
+
+    expect(output.presentError).toHaveBeenCalledWith({
+      message: 'public_plans.errors.storage_unavailable'
+    });
+    expect(output.presentSignInRequired).not.toHaveBeenCalled();
+
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: originalLocalStorage
+    });
+  });
 });
