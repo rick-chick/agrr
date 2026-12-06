@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SignInContextModalHostComponent } from './sign-in-context-modal-host.component';
 
 describe('SignInContextModalHostComponent', () => {
@@ -31,5 +31,24 @@ describe('SignInContextModalHostComponent', () => {
     expect(component.open).toBe(true);
     expect(component.contextTitle).toBe('Hello Tomato');
     expect(component.contextDescription).toBe('Please sign in');
+  });
+
+  it('openWithStrings uses explicit returnToUrl when provided', () => {
+    component.openWithStrings('Title', 'Body', 'https://example.com/return');
+
+    expect(component.open).toBe(true);
+    expect(component.contextTitle).toBe('Title');
+    expect(component.contextDescription).toBe('Body');
+    expect(component.returnToUrl).toBe('https://example.com/return');
+  });
+
+  it('emits closed after child modal closes', () => {
+    const closed = vi.fn();
+    component.closed.subscribe(closed);
+    component.openWithStrings('T', 'D', '/x');
+    component.handleClosed();
+
+    expect(component.open).toBe(false);
+    expect(closed).toHaveBeenCalledTimes(1);
   });
 });

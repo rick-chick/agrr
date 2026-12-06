@@ -44,6 +44,21 @@ describe('InitiatePublicPlanSaveUseCase', () => {
     expect(saveUseCase.execute).not.toHaveBeenCalled();
   });
 
+  it('forwards returnToUrl to sign-in prompt for guests', () => {
+    const saveUseCase = { execute: vi.fn() } as unknown as SavePublicPlanUseCase;
+    const presentSignInRequired = vi.fn();
+    const useCase = new InitiatePublicPlanSaveUseCase(
+      { presentSignInRequired, presentError: vi.fn() },
+      saveUseCase,
+      mockTranslate
+    );
+
+    const returnToUrl = 'https://agrr.net/public-plans/results?planId=9';
+    useCase.execute({ planId: 9, isLoggedIn: false, returnToUrl });
+
+    expect(presentSignInRequired).toHaveBeenCalledWith({ returnToUrl });
+  });
+
   it('reports restart error when plan id is missing', () => {
     const saveUseCase = { execute: vi.fn() } as unknown as SavePublicPlanUseCase;
     const output: InitiatePublicPlanSaveOutputPort = {

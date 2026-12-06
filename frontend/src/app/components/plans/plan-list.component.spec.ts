@@ -110,6 +110,13 @@ describe('PlanListComponent', () => {
           status: {
             pending: 'Pending',
             completed: 'Completed'
+          },
+          public_plan_handoff_banner: {
+            title: 'Save your public plan',
+            lead: 'Sign in saved a draft — add it to your account.',
+            save_cta: 'Save now',
+            view_results: 'View results',
+            dismiss: 'Dismiss'
           }
         }
       },
@@ -300,6 +307,52 @@ describe('PlanListComponent', () => {
     publicPlanStore.state.planId = null;
     const nativeElement = await renderPlans([]);
     expect(nativeElement.querySelector('.plan-list-empty-handoff')).toBeNull();
+  });
+
+  it('shows post-login handoff banner when resolvedHandoffPlanId is set', async () => {
+    const loadSpy = vi.spyOn(component, 'load').mockImplementation(() => {});
+    try {
+      component.control = {
+        ...component.control,
+        loading: false,
+        plans: [planWithGap()],
+        resolvedHandoffPlanId: 55
+      };
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(fixture.nativeElement.querySelector('.plan-list-handoff-banner')).toBeTruthy();
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
+  it('savePublicPlanHandoff calls SavePublicPlanUseCase with resolved plan id', () => {
+    component.control = {
+      ...component.control,
+      resolvedHandoffPlanId: 55,
+      savingPublicPlan: false
+    };
+
+    component.savePublicPlanHandoff();
+
+    expect(savePublicPlanUseCase.execute).toHaveBeenCalledWith({ planId: 55 });
+    expect(component.control.savingPublicPlan).toBe(true);
+  });
+
+  it('dismissHandoffBanner hides banner and clears PublicPlanStore', () => {
+    component.control = {
+      ...component.control,
+      loading: false,
+      plans: [],
+      resolvedHandoffPlanId: 55
+    };
+    expect(component.showPublicPlanHandoffBanner).toBe(true);
+
+    component.dismissHandoffBanner();
+
+    expect(component.showPublicPlanHandoffBanner).toBe(false);
+    expect(publicPlanStore.reset).toHaveBeenCalled();
   });
 
   it('shows initial setup link in empty state', async () => {
