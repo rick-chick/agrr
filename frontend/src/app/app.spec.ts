@@ -300,5 +300,19 @@ describe('App', () => {
       const tree = vi.mocked(router.navigateByUrl).mock.calls.at(-1)![0] as UrlTree;
       expect(tree.queryParams['_agrr_oauth']).toBeUndefined();
     });
+
+    it('does not follow _post_login when the session is not signed in', async () => {
+      const { router } = await setupAppTestBed({
+        routerUrl: `/?${POST_LOGIN_QUERY_PARAM}=${encodeURIComponent('/plans')}`,
+        authUser: null
+      });
+
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      flushDaemonWakeup();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+    });
   });
 });
