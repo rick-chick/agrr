@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 import { PlanListComponent } from './plan-list.component';
 import { LoadPlanListUseCase } from '../../usecase/plans/load-plan-list.usecase';
@@ -338,6 +338,68 @@ describe('PlanListComponent', () => {
 
     expect(savePublicPlanUseCase.execute).toHaveBeenCalledWith({ planId: 55 });
     expect(component.control.savingPublicPlan).toBe(true);
+  });
+
+  it('links view results on handoff banner to public plan results with planId', async () => {
+    const loadSpy = vi.spyOn(component, 'load').mockImplementation(() => {});
+    try {
+      component.control = {
+        ...component.control,
+        loading: false,
+        plans: [planWithGap()],
+        resolvedHandoffPlanId: 55
+      };
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const viewLink = fixture.nativeElement.querySelector(
+        '.plan-list-handoff-banner a.btn-secondary'
+      ) as HTMLAnchorElement;
+      expect(viewLink).toBeTruthy();
+      expect(viewLink.getAttribute('href')).toContain('/public-plans/results');
+      expect(viewLink.getAttribute('href')).toContain('planId=55');
+    } finally {
+      loadSpy.mockRestore();
+    }
+  });
+
+  it('does not start handoff save when plan id is missing or save already in progress', () => {
+    component.control = {
+      ...component.control,
+      resolvedHandoffPlanId: null,
+      savingPublicPlan: false
+    };
+    component.savePublicPlanHandoff();
+    expect(savePublicPlanUseCase.execute).not.toHaveBeenCalled();
+
+    component.control = {
+      ...component.control,
+      resolvedHandoffPlanId: 55,
+      savingPublicPlan: true
+    };
+    component.savePublicPlanHandoff();
+    expect(savePublicPlanUseCase.execute).not.toHaveBeenCalled();
+  });
+
+  it('dismisses handoff banner and clears PublicPlanStore when navigation is pending', () => {
+    const router = TestBed.inject(Router);
+    vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    component.control = {
+      ...component.control,
+      loading: false,
+      plans: [],
+      resolvedHandoffPlanId: 55
+    };
+    expect(component.showPublicPlanHandoffBanner).toBe(true);
+
+    component.control = {
+      ...component.control,
+      pendingNavigation: { commands: ['/plans', 99] }
+    };
+
+    expect(component.showPublicPlanHandoffBanner).toBe(false);
+    expect(publicPlanStore.reset).toHaveBeenCalled();
   });
 
   it('dismissHandoffBanner hides banner and clears PublicPlanStore', () => {

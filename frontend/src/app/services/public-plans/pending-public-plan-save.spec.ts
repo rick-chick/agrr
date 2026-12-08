@@ -29,6 +29,21 @@ describe('pending-public-plan-save', () => {
     expect(peekPendingPublicPlanSave()).toBeNull();
   });
 
+  it('returns null when stored payload has non-positive planId', () => {
+    localStorage.setItem(
+      PENDING_PUBLIC_PLAN_SAVE_STORAGE_KEY,
+      JSON.stringify({ planId: 0, at: new Date().toISOString() })
+    );
+
+    expect(peekPendingPublicPlanSave()).toBeNull();
+  });
+
+  it('returns null when stored JSON is malformed', () => {
+    localStorage.setItem(PENDING_PUBLIC_PLAN_SAVE_STORAGE_KEY, 'not-json');
+
+    expect(peekPendingPublicPlanSave()).toBeNull();
+  });
+
   it('returns false when localStorage is unavailable', () => {
     const originalLocalStorage = globalThis.localStorage;
     Object.defineProperty(globalThis, 'localStorage', {

@@ -118,6 +118,31 @@ describe('PublicPlanResultsNextStepsComponent', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('marks step 1 as current before save completes', () => {
+    fixture.componentInstance.isLoggedIn = false;
+    fixture.componentInstance.savedPrivatePlanId = null;
+    fixture.detectChanges();
+
+    const items = fixture.nativeElement.querySelectorAll('.public-plan-results-next-steps__item');
+    expect(items[0].classList.contains('public-plan-results-next-steps__item--current')).toBe(true);
+    expect(items[1].classList.contains('public-plan-results-next-steps__item--current')).toBe(false);
+  });
+
+  it('marks step 2 as current after step 1 is saved', () => {
+    fixture.componentInstance.isLoggedIn = true;
+    fixture.componentInstance.savedPrivatePlanId = 42;
+    fixture.detectChanges();
+
+    const items = fixture.nativeElement.querySelectorAll('.public-plan-results-next-steps__item');
+    expect(items[0].classList.contains('public-plan-results-next-steps__item--completed')).toBe(
+      true
+    );
+    expect(items[1].classList.contains('public-plan-results-next-steps__item--current')).toBe(true);
+    expect(items[2].classList.contains('public-plan-results-next-steps__item--current')).toBe(
+      false
+    );
+  });
+
   it('marks step 1 completed and links steps 2-3 after save', () => {
     fixture.componentInstance.isLoggedIn = true;
     fixture.componentInstance.savedPrivatePlanId = 42;
