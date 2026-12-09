@@ -209,6 +209,57 @@ describe('PlanListPresenter', () => {
       expect(lastControl!.pendingSuccessFlash).toEqual({ type: 'success', text: 'Saved' });
       expect(lastControl!.pendingNavigation).toEqual({ commands: ['/plans', 42] });
     });
+
+    it('omits navigation when save response has no cultivation_plan_id', () => {
+      lastControl = {
+        loading: false,
+        error: null,
+        errorIsWarmup: false,
+        warmupMessageKey: null,
+        plans: [],
+        pendingUndoToast: null,
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: true,
+        resolvedHandoffPlanId: 9
+      };
+
+      presenter.present({
+        message: 'Saved',
+        cultivation_plan_id: undefined,
+        plan_reused: false,
+        resolvedHandoffPlanId: null
+      });
+
+      expect(lastControl!.pendingNavigation).toBeNull();
+      expect(lastControl!.resolvedHandoffPlanId).toBeNull();
+    });
+
+    it('clears savingPublicPlan on message-only save error', () => {
+      lastControl = {
+        loading: false,
+        error: null,
+        errorIsWarmup: false,
+        warmupMessageKey: null,
+        plans: [],
+        pendingUndoToast: null,
+        pendingErrorFlash: null,
+        pendingSuccessFlash: null,
+        pendingNavigation: null,
+        savingPublicPlan: true,
+        resolvedHandoffPlanId: 77
+      };
+
+      presenter.onError({ message: 'public_plans.errors.save_failed' });
+
+      expect(lastControl!.savingPublicPlan).toBe(false);
+      expect(lastControl!.pendingErrorFlash).toEqual({
+        type: 'error',
+        text: 'public_plans.errors.save_failed'
+      });
+      expect(lastControl!.resolvedHandoffPlanId).toBe(77);
+    });
   });
 
   describe('DeletePlanOutputPort', () => {

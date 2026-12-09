@@ -169,3 +169,59 @@ describe('LoginComponent', () => {
     expect(oauthForm!.compareDocumentPosition(benefits!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+describe('LoginComponent in-app browser guidance', () => {
+  let authService: { loadCurrentUser: ReturnType<typeof vi.fn> };
+  let queryParamMap: { get: ReturnType<typeof vi.fn> };
+  let fixture: ComponentFixture<LoginComponent>;
+
+  beforeEach(async () => {
+    authService = { loadCurrentUser: vi.fn(() => of(null)) };
+    queryParamMap = { get: vi.fn(() => null) };
+
+    vi.stubGlobal('window', {
+      location: { href: `${origin}/login`, pathname: '/login', origin }
+    });
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) Line/13.0.0',
+      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) }
+    });
+
+    await TestBed.configureTestingModule({
+      imports: [LoginComponent, TranslateModule.forRoot()],
+      providers: [
+        { provide: AuthService, useValue: authService },
+        { provide: Router, useValue: { navigateByUrl: vi.fn(() => Promise.resolve(true)) } },
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { queryParamMap } }
+        }
+      ]
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(LoginComponent);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearPendingPublicPlanSave();
+  });
+
+  it('shows in-app browser banner when Line WebView is detected', () => {
+    expect(fixture.nativeElement.querySelector('.login-in-app-banner')).toBeTruthy();
+  });
+
+  it('copies login page URL and shows copy success status', async () => {
+    const writeText = vi.mocked(navigator.clipboard!.writeText);
+    const copyButton = fixture.nativeElement.querySelector(
+      '.login-in-app-banner__copy'
+    ) as HTMLButtonElement;
+
+    await copyButton.click();
+    await fixture.whenStable();
+
+    expect(writeText).toHaveBeenCalledWith(`${origin}/login`);
+    expect(fixture.nativeElement.querySelector('.login-in-app-banner__copy-status')).toBeTruthy();
+  });
+});
