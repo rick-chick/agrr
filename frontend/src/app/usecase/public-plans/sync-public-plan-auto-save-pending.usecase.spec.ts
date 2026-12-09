@@ -42,4 +42,14 @@ describe('SyncPublicPlanAutoSavePendingUseCase', () => {
 
     expect(presentActive).toHaveBeenCalledWith(false);
   });
+
+  it('reports inactive when no pending save is stored', () => {
+    const presentActive = vi.fn();
+    localStorage.clear();
+
+    const useCase = new SyncPublicPlanAutoSavePendingUseCase({ presentActive });
+    useCase.execute({ planId: 3, isLoggedIn: true });
+
+    expect(presentActive).toHaveBeenCalledWith(false);
+  });
 });

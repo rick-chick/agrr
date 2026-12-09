@@ -33,6 +33,29 @@ describe('SignInContextModalHostComponent', () => {
     expect(component.contextDescription).toBe('Please sign in');
   });
 
+  it('openWithCopy defaults returnToUrl to current page href', () => {
+    const pageHref = 'http://localhost:4200/public-plans/results?planId=9';
+    vi.stubGlobal('window', { location: { href: pageHref } });
+
+    component.openWithCopy({
+      titleKey: 'test.title',
+      descriptionKey: 'test.description'
+    });
+
+    expect(component.returnToUrl).toBe(pageHref);
+    vi.unstubAllGlobals();
+  });
+
+  it('close hides modal without emitting closed', () => {
+    const closed = vi.fn();
+    component.closed.subscribe(closed);
+    component.openWithStrings('T', 'D');
+    component.close();
+
+    expect(component.open).toBe(false);
+    expect(closed).not.toHaveBeenCalled();
+  });
+
   it('openWithStrings uses explicit returnToUrl when provided', () => {
     component.openWithStrings('Title', 'Body', 'https://example.com/return');
 
