@@ -243,6 +243,52 @@ describe('LoadFieldClimateUseCase', () => {
     });
   });
 
+  it('loads demo climate without workbench gateways when providers are omitted', () => {
+    const gateway: FieldClimateGateway = {
+      fetchFieldClimateData: () => of(sampleData)
+    };
+
+    let presented: FieldClimatePresentationDto | null = null;
+    const outputPort: LoadFieldClimateOutputPort = {
+      present: (dto) => {
+        presented = dto;
+      },
+      onError: () => {}
+    };
+
+    const useCase = new LoadFieldClimateUseCase(outputPort, gateway, null, null);
+    useCase.execute({ fieldCultivationId: 1, planType: 'demo' });
+
+    expect(presented).toEqual({
+      climateData: sampleData,
+      workDayMarkers: [],
+      latestImplementation: null
+    });
+  });
+
+  it('fails closed when private planId is set but workbench gateways are missing', () => {
+    const gateway: FieldClimateGateway = {
+      fetchFieldClimateData: () => of(sampleData)
+    };
+
+    let onErrorCalled = false;
+    let presented = false;
+    const outputPort: LoadFieldClimateOutputPort = {
+      present: () => {
+        presented = true;
+      },
+      onError: () => {
+        onErrorCalled = true;
+      }
+    };
+
+    const useCase = new LoadFieldClimateUseCase(outputPort, gateway, null, null);
+    useCase.execute({ fieldCultivationId: 1, planType: 'private', planId: 7 });
+
+    expect(onErrorCalled).toBe(true);
+    expect(presented).toBe(false);
+  });
+
   it('forwards gateway errors to outputPort.onError', () => {
     const gateway: FieldClimateGateway = {
       fetchFieldClimateData: () => throwError(() => new Error('connection lost'))

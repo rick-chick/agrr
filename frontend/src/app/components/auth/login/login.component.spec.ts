@@ -84,6 +84,34 @@ describe('LoginComponent', () => {
     });
   });
 
+  it('redirects logged-in user through _post_login hub in return_to', () => {
+    const hub = `${origin}/?_post_login=${encodeURIComponent('/plans?handoff=1')}`;
+    queryParamMap.get.mockImplementation((key: string) =>
+      key === 'return_to' ? hub : null
+    );
+
+    createAndInit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/plans?handoff=1', {
+      replaceUrl: true
+    });
+  });
+
+  it('encodes OAuth return_to for public plan results on the sign-in form', () => {
+    authService.loadCurrentUser.mockReturnValue(of(null));
+    const resultsUrl = `${origin}/public-plans/results?planId=55`;
+    queryParamMap.get.mockImplementation((key: string) =>
+      key === 'return_to' ? resultsUrl : null
+    );
+
+    createAndInit();
+
+    const action = fixture.nativeElement
+      .querySelector('form.google-oauth-form')
+      ?.getAttribute('action') as string;
+    expect(decodeURIComponent(action)).toContain(resultsUrl);
+  });
+
   it('sets robots noindex meta while displayed for unauthenticated users', () => {
     authService.loadCurrentUser.mockReturnValue(of(null));
     createAndInit();
@@ -223,5 +251,18 @@ describe('LoginComponent in-app browser guidance', () => {
 
     expect(writeText).toHaveBeenCalledWith(`${origin}/login`);
     expect(fixture.nativeElement.querySelector('.login-in-app-banner__copy-status')).toBeTruthy();
+  });
+
+  it('does not show copy success when clipboard write fails', async () => {
+    vi.mocked(navigator.clipboard!.writeText).mockRejectedValueOnce(new Error('denied'));
+    const copyButton = fixture.nativeElement.querySelector(
+      '.login-in-app-banner__copy'
+    ) as HTMLButtonElement;
+
+    await copyButton.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.login-in-app-banner__copy-status')).toBeNull();
   });
 });
