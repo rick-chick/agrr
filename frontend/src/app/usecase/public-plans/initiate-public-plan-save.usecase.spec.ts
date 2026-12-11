@@ -59,6 +59,26 @@ describe('InitiatePublicPlanSaveUseCase', () => {
     expect(presentSignInRequired).toHaveBeenCalledWith({ returnToUrl });
   });
 
+  it('reports restart error for negative plan id without attempting save', () => {
+    const saveExecute = vi.fn();
+    const output: InitiatePublicPlanSaveOutputPort = {
+      presentSignInRequired: vi.fn(),
+      presentError: vi.fn()
+    };
+
+    const useCase = new InitiatePublicPlanSaveUseCase(
+      output,
+      { execute: saveExecute } as unknown as SavePublicPlanUseCase,
+      mockTranslate
+    );
+    useCase.execute({ planId: -1, isLoggedIn: true });
+
+    expect(output.presentError).toHaveBeenCalledWith({
+      message: 'public_plans.errors.restart'
+    });
+    expect(saveExecute).not.toHaveBeenCalled();
+  });
+
   it('reports restart error when plan id is missing', () => {
     const saveUseCase = { execute: vi.fn() } as unknown as SavePublicPlanUseCase;
     const output: InitiatePublicPlanSaveOutputPort = {

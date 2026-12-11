@@ -80,6 +80,15 @@ function hubWithPostLogin(origin: string, pathAndSearch: string): string {
   return `${origin}/?${POST_LOGIN_QUERY_PARAM}=${encodeURIComponent(normalized)}`;
 }
 
+function isHttpOrHttpsHref(href: string): boolean {
+  try {
+    const parsed = new URL(href);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 /** ナビ等から渡された `return_to` クエリを OAuth 用 Location に反映（サーバー側でも許可リスト検証）。 */
 export function oauthLocationForLogin(
   location: LocationLike,
@@ -130,7 +139,10 @@ export function oauthReturnToUrl(location: LocationLike | undefined): string {
   if (requiresAuthForDirectLanding(path)) {
     return hubWithPostLogin(location.origin, pathAndSearchFromLocation(location));
   }
-  return location.href || hubWithPostLogin(location.origin, DEFAULT_POST_LOGIN_PATH);
+  if (location.href && isHttpOrHttpsHref(location.href)) {
+    return location.href;
+  }
+  return hubWithPostLogin(location.origin, DEFAULT_POST_LOGIN_PATH);
 }
 
 /** ログインリンク / authGuard リダイレクト用の `return_to` クエリ（ログインページ自身では付けない）。 */

@@ -61,6 +61,20 @@ describe('PublicPlanGuestPreviewReloadBridgeComponent', () => {
     expect(tokens).toEqual([]);
   });
 
+  it('respects custom debounceMs before emitting reload token', () => {
+    vi.useFakeTimers();
+    component.debounceMs = 1200;
+    const tokens: number[] = [];
+    component.reloadTokenChange.subscribe((value) => tokens.push(value));
+
+    component.onPlanMutated();
+    vi.advanceTimersByTime(1199);
+    expect(tokens).toEqual([]);
+
+    vi.advanceTimersByTime(1);
+    expect(tokens).toEqual([1]);
+  });
+
   it('coalesces rapid mutations into one reload token', () => {
     vi.useFakeTimers();
     const tokens: number[] = [];
