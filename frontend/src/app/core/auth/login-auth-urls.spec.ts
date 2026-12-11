@@ -119,6 +119,29 @@ describe('login-auth-urls', () => {
     );
   });
 
+  describe('oauthLocationForLogin', () => {
+    it('keeps the current location when return_to uses a non-http(s) scheme', () => {
+      const loc = { href: `${origin}/login`, pathname: '/login', origin };
+      const effective = oauthLocationForLogin(loc, 'javascript:alert(1)');
+      expect(effective).toEqual(loc);
+    });
+
+    it('keeps the current location when return_to is not a valid URL', () => {
+      const loc = { href: `${origin}/login`, pathname: '/login', origin };
+      expect(oauthLocationForLogin(loc, 'not-a-url')).toEqual(loc);
+    });
+  });
+
+  it('oauthReturnToUrl hubs to plans when direct href uses a non-http(s) scheme', () => {
+    expect(
+      oauthReturnToUrl({
+        href: 'javascript:alert(1)',
+        pathname: 'alert(1)',
+        origin
+      })
+    ).toBe(`${origin}/?_post_login=${encodeURIComponent('/plans')}`);
+  });
+
   it('builds same-origin Google OAuth start URL when apiBase is empty', () => {
     const loc = { href: `${origin}/login`, pathname: '/login', origin };
     const url = buildGoogleOAuthStartUrl('', loc);
@@ -191,6 +214,12 @@ describe('login-auth-urls', () => {
       expect(
         navigateTargetFromReturnTo(`${origin}/public-plans/results?planId=1`, origin)
       ).toBe('/public-plans/results?planId=1');
+    });
+
+    it('preserves hash fragment on direct same-origin URLs', () => {
+      expect(
+        navigateTargetFromReturnTo(`${origin}/plans/1#climate`, origin)
+      ).toBe('/plans/1#climate');
     });
 
     it('returns null for cross-origin return_to', () => {

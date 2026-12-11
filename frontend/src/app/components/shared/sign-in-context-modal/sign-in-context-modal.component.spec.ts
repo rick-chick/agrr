@@ -157,6 +157,40 @@ describe('SignInContextModalComponent', () => {
     expect(closedSpy).toHaveBeenCalled();
   });
 
+  it('does not show copy success when clipboard write fails', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    vi.stubGlobal('navigator', { userAgent: 'Line/14.0', clipboard: { writeText } });
+    component.open = true;
+    fixture.detectChanges();
+
+    await (component as unknown as { copyLoginPageUrl: () => Promise<void> }).copyLoginPageUrl();
+    fixture.detectChanges();
+
+    expect(writeText).toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('.login-in-app-banner__copy-status')).toBeNull();
+  });
+
+  it('does not embed javascript scheme in OAuth action when returnToUrl is unsafe', () => {
+    component.returnToUrl = 'javascript:alert(1)';
+    component.open = true;
+    fixture.detectChanges();
+    const action = decodeURIComponent(
+      fixture.nativeElement.querySelector('form.google-oauth-form')?.getAttribute('action') ?? ''
+    );
+    expect(action).not.toContain('javascript:');
+    expect(action).toContain('_post_login=');
+  });
+
+  it('does not dismiss when clicking modal panel content', () => {
+    const closedSpy = vi.fn();
+    component.closed.subscribe(closedSpy);
+    component.open = true;
+    fixture.detectChanges();
+    const title = fixture.nativeElement.querySelector('.form-dialog__title') as HTMLElement;
+    title.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(closedSpy).not.toHaveBeenCalled();
+  });
+
   it('copies window.location.href as fallback when returnToUrl is null', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { userAgent: 'Line/14.0', clipboard: { writeText } });
