@@ -499,4 +499,28 @@ mod tests {
         );
         std::env::remove_var("FRONTEND_URL");
     }
+
+    #[test]
+    fn allowed_return_to_rejects_non_http_schemes() {
+        assert!(!allowed_return_to("javascript:alert(1)"));
+        assert!(!allowed_return_to("data:text/html,<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn append_oauth_conversion_query_leaves_non_http_urls_unchanged() {
+        let javascript = "javascript:alert(document.domain)";
+        assert_eq!(append_oauth_conversion_query(javascript), javascript);
+        assert!(!append_oauth_conversion_query(javascript).contains("_agrr_oauth"));
+    }
+
+    #[test]
+    fn spa_login_redirect_url_omits_javascript_return_to() {
+        let _guard = env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+        assert_eq!(
+            spa_login_redirect_url(Some("javascript:alert(1)"), None),
+            "http://127.0.0.1:4200/login"
+        );
+        std::env::remove_var("FRONTEND_URL");
+    }
 }
