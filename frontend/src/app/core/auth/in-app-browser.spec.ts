@@ -54,4 +54,17 @@ describe('detectInAppBrowser', () => {
       )
     ).toBe('android_webview');
   });
+
+  it('returns null for empty or whitespace user agent', () => {
+    expect(detectInAppBrowser('')).toBeNull();
+    expect(detectInAppBrowser('   ')).toBeNull();
+  });
+
+  it('detects Facebook IAB via FB_IAB token', () => {
+    expect(detectInAppBrowser('Mozilla/5.0 FB_IAB/1.0')).toBe('facebook');
+  });
+
+  it('prefers LINE over generic Android WebView marker', () => {
+    expect(detectInAppBrowser('Line/12.0 (Linux; Android 12; wv)')).toBe('line');
+  });
 });

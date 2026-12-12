@@ -375,3 +375,43 @@ fn excludes_skipped_and_cancelled_items_and_sorts_deterministically_on_same_date
         vec!["中耕", "追肥"]
     );
 }
+
+#[test]
+fn sorts_unscheduled_items_after_dated_tasks_in_preview() {
+    let mut dated = schedule_item("日付あり", "2026-06-01");
+    dated.id = 1;
+
+    let mut unscheduled = schedule_item("未割当", "2026-06-01");
+    unscheduled.id = 2;
+    unscheduled.scheduled_date = None;
+
+    let mut snapshot = snapshot_with_items(&[]);
+    snapshot.fields[0].schedules[0].items = vec![unscheduled, dated];
+
+    let mut output = SpyOutput {
+        success: Arc::new(Mutex::new(None)),
+        not_found_calls: Arc::new(Mutex::new(0)),
+    };
+    let plan_gateway = StubPlanGateway {
+        plan: Ok(public_plan_entity()),
+    };
+    let snapshot_gateway = StubSnapshotGateway {
+        snapshot: Ok(snapshot),
+        calls: Arc::new(Mutex::new(0)),
+    };
+    let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
+        &mut output,
+        42,
+        &plan_gateway,
+        &snapshot_gateway,
+    );
+    interactor.call().unwrap();
+
+    let dto = output.success.lock().unwrap().clone().expect("preview dto");
+    assert_eq!(dto.total_count, 2);
+    assert_eq!(
+        dto.items.iter().map(|i| i.task_name.as_str()).collect::<Vec<_>>(),
+        vec!["日付あり", "未割当"]
+    );
+    assert_eq!(dto.items[1].scheduled_date, None);
+}

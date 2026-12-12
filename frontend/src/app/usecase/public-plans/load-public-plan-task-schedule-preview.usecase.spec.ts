@@ -46,13 +46,29 @@ describe('LoadPublicPlanTaskSchedulePreviewUseCase', () => {
   it('calls onEmpty when preview has no items', () => {
     const { useCase, output, gateway } = buildSut();
     vi.mocked(gateway.getTaskSchedulePreview).mockReturnValue(
-      of({ ...preview, total_count: 0 })
+      of({ ...preview, items: [], total_count: 0, remaining_count: 0 })
     );
 
     useCase.execute({ planId: 7 });
 
     expect(output.onEmpty).toHaveBeenCalled();
     expect(output.present).not.toHaveBeenCalled();
+  });
+
+  it('presents preview when total_count is positive even if items array is empty', () => {
+    const { useCase, output, gateway } = buildSut();
+    const emptyItemsPreview: PublicPlanTaskSchedulePreview = {
+      items: [],
+      total_count: 3,
+      remaining_count: 3,
+      task_schedule_sync_state: 'syncing'
+    };
+    vi.mocked(gateway.getTaskSchedulePreview).mockReturnValue(of(emptyItemsPreview));
+
+    useCase.execute({ planId: 7 });
+
+    expect(output.present).toHaveBeenCalledWith(emptyItemsPreview);
+    expect(output.onEmpty).not.toHaveBeenCalled();
   });
 
   it('calls onError when gateway fails', () => {

@@ -135,5 +135,15 @@ describe('PublicPlanApiGateway', () => {
         '/api/v1/public_plans/cultivation_plans/42/task_schedule_preview'
       );
     });
+
+    it('forwards errors from task_schedule_preview endpoint', async () => {
+      vi.mocked(apiClient.get).mockReturnValue(
+        throwError(() => new Error('preview unavailable'))
+      );
+
+      await expect(firstValueFrom(gateway.getTaskSchedulePreview(42))).rejects.toThrow(
+        /preview unavailable/
+      );
+    });
   });
 });

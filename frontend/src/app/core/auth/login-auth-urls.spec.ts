@@ -176,6 +176,16 @@ describe('login-auth-urls', () => {
       ).toEqual({});
     });
 
+    it('returns empty query on /login/ with trailing slash', () => {
+      expect(
+        loginReturnQueryForLocation({
+          href: `${origin}/login/`,
+          pathname: '/login/',
+          origin
+        })
+      ).toEqual({});
+    });
+
     it('returns _post_login hub for auth-required paths', () => {
       expect(
         loginReturnQueryForLocation({
