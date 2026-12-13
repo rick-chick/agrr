@@ -443,6 +443,47 @@ mod tests {
     }
 
     #[test]
+    fn post_google_oauth2_omits_return_to_cookie_for_javascript_scheme() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use std::sync::Arc;
+        use tower::util::ServiceExt;
+
+        let mut state = test_app_state(test_pool_with_plan(1).pool);
+        state.google_client_id = Arc::new("integration-test-client-id".into());
+        state.google_client_secret = Arc::new("integration-test-client-secret".into());
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let return_to: String =
+            url::form_urlencoded::byte_serialize(b"javascript:alert(document.domain)").collect();
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/auth/google_oauth2?return_to={return_to}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::SEE_OTHER, response.status());
+        let set_cookie = response
+            .headers()
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !set_cookie.contains("oauth_return_to="),
+            "javascript return_to must not be stored: {set_cookie}"
+        );
+    }
+
+    #[test]
     fn post_logout_returns_see_other() {
         use crate::test_support::{test_app_state, test_pool_with_plan};
         use axum::body::Body;

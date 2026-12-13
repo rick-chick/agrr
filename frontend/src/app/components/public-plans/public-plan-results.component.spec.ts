@@ -265,6 +265,30 @@ describe('PublicPlanResultsComponent', () => {
     expect(component.control.loading).toBe(false);
   });
 
+  it('resolvePlanId ignores non-positive query planId and uses store', () => {
+    activatedRoute.snapshot.queryParamMap.get.mockReturnValue('-1');
+    publicPlanStore.state.planId = 42;
+
+    expect(component.resolvePlanId()).toBe(42);
+  });
+
+  it('resolvePlanId ignores non-numeric query planId and uses store', () => {
+    activatedRoute.snapshot.queryParamMap.get.mockReturnValue('not-a-number');
+    publicPlanStore.state.planId = 7;
+
+    expect(component.resolvePlanId()).toBe(7);
+  });
+
+  it('shows restart when query planId is zero and store has no positive id', () => {
+    activatedRoute.snapshot.queryParamMap.get.mockReturnValue('0');
+    publicPlanStore.state.planId = null;
+
+    component.ngOnInit();
+
+    expect(loadUseCase.execute).not.toHaveBeenCalled();
+    expect(component.control.error).toBe('public_plans.errors.restart');
+  });
+
   it('reloads results when retry is requested after load failure', () => {
     activatedRoute.snapshot.queryParamMap.get.mockReturnValue('42');
     component.control = {

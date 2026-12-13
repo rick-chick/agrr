@@ -278,6 +278,28 @@ mod tests {
     }
 
     #[test]
+    fn process_google_callback_persists_email_as_lowercase() {
+        let pool = temp_pool();
+        let gateway = AuthOmniauthSessionSqliteGateway::new(pool.clone());
+        let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
+            google_id: "gid-lowercase-email".into(),
+            email: "MixedCase@Example.COM".into(),
+        });
+        assert_eq!(result.status, OmniauthCallbackStatus::Success);
+        let user_id = result.user_id.expect("user_id");
+        let email: String = pool
+            .with_write(|conn| {
+                conn.query_row(
+                    "SELECT email FROM users WHERE id = ?1",
+                    params![user_id],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(email, "mixedcase@example.com");
+    }
+
+    #[test]
     fn process_google_callback_record_invalid_when_google_id_or_email_empty() {
         let pool = temp_pool();
         let gateway = AuthOmniauthSessionSqliteGateway::new(pool);

@@ -415,3 +415,27 @@ fn sorts_unscheduled_items_after_dated_tasks_in_preview() {
     );
     assert_eq!(dto.items[1].scheduled_date, None);
 }
+
+#[test]
+fn missing_task_schedule_timeline_returns_not_found_without_success() {
+    let mut output = SpyOutput {
+        success: Arc::new(Mutex::new(None)),
+        not_found_calls: Arc::new(Mutex::new(0)),
+    };
+    let plan_gateway = StubPlanGateway {
+        plan: Ok(public_plan_entity()),
+    };
+    let snapshot_gateway = StubSnapshotGateway {
+        snapshot: Err(Box::new(RecordNotFoundError)),
+        calls: Arc::new(Mutex::new(0)),
+    };
+    let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
+        &mut output,
+        42,
+        &plan_gateway,
+        &snapshot_gateway,
+    );
+    interactor.call().unwrap();
+    assert_eq!(*output.not_found_calls.lock().unwrap(), 1);
+    assert!(output.success.lock().unwrap().is_none());
+}
