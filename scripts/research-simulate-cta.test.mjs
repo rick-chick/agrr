@@ -7,8 +7,10 @@ import {
   buildMobileCtaCopy,
   buildPublicPlanHref,
   buildEntryScheduleHref,
+  buildEntryScheduleMobileCtaCopy,
   buildEntryScheduleSidebarCtaCopy,
   buildResearchCtaInlineBypassScript,
+  isResearchCtaTargetPage,
   buildSidebarCtaCopy,
   cropSlugFromResearchPath,
   isEnglishResearchPath,
@@ -41,10 +43,25 @@ describe('isResearchEntrySchedulePage', () => {
 });
 
 describe('buildEntryScheduleHref', () => {
+  it('throws when crop slug is unknown', () => {
+    assert.throws(
+      () => buildEntryScheduleHref('not_a_crop', { utmMedium: 'npk_sidebar' }),
+      /missing entry schedule crop id/
+    );
+  });
+
   it('builds crop entry-schedule URL with utm', () => {
     const href = buildEntryScheduleHref('tomato', { utmMedium: 'npk_sidebar' });
     assert.match(href, /^\/entry-schedule\/crop\/1\?/);
     assert.match(href, /utm_medium=npk_sidebar/);
+  });
+});
+
+describe('buildEntryScheduleMobileCtaCopy', () => {
+  it('builds EN mobile label for tomato', () => {
+    const copy = buildEntryScheduleMobileCtaCopy('en', 'tomato');
+    assert.match(copy.label, /Tomato/);
+    assert.equal(copy.button, 'View guide →');
   });
 });
 
@@ -136,7 +153,40 @@ describe('buildSidebarCtaCopy', () => {
   });
 });
 
+describe('isResearchCtaTargetPage', () => {
+  it('is true for requirement and entry-schedule paths', () => {
+    assert.equal(
+      isResearchCtaTargetPage(
+        '/research/research_reports/tomato/02_nutrition/npk_absorption.html'
+      ),
+      true
+    );
+    assert.equal(
+      isResearchCtaTargetPage(
+        '/research/research_reports/tomato/01_environmental_requirements/gdd_requirements.html'
+      ),
+      true
+    );
+    assert.equal(isResearchCtaTargetPage('/research/index.html'), false);
+  });
+});
+
 describe('pageTypeFromResearchPath', () => {
+  it('detects npk and pest entry-schedule pages', () => {
+    assert.equal(
+      pageTypeFromResearchPath(
+        '/research/research_reports/tomato/02_nutrition/npk_absorption.html'
+      ),
+      'npk'
+    );
+    assert.equal(
+      pageTypeFromResearchPath(
+        '/research/en/research_reports/tomato/03_pest_disease/major_pests.html'
+      ),
+      'pests'
+    );
+  });
+
   it('detects temperature vs gdd pages', () => {
     assert.equal(
       pageTypeFromResearchPath(

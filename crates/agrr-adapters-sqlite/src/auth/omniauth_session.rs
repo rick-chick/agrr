@@ -300,6 +300,52 @@ mod tests {
     }
 
     #[test]
+    fn process_google_callback_creates_registered_user_when_only_anonymous_shares_google_id() {
+        let pool = temp_pool();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO users (email, name, google_id, avatar_url, is_anonymous, admin, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, NULL, 1, 0, datetime('now'), datetime('now'))",
+                params!["anon@example.com", "Guest", "gid-shared"],
+            )
+        })
+        .unwrap();
+
+        let gateway = AuthOmniauthSessionSqliteGateway::new(pool.clone());
+        let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
+            google_id: "gid-shared".into(),
+            email: "Registered@Example.COM".into(),
+        });
+        assert_eq!(result.status, OmniauthCallbackStatus::Success);
+        let registered_id = result.user_id.expect("registered user id");
+
+        let anon_id: i64 = pool
+            .with_write(|conn| {
+                conn.query_row(
+                    "SELECT id FROM users WHERE google_id = ?1 AND is_anonymous = 1",
+                    params!["gid-shared"],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_ne!(anon_id, registered_id);
+
+        let registered_email: String = pool
+            .with_write(|conn| {
+                conn.query_row(
+                    "SELECT email FROM users WHERE id = ?1",
+                    params![registered_id],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(registered_email, "registered@example.com");
+        let (name, avatar) = user_name_and_avatar(&pool, registered_id);
+        assert!(name.is_none());
+        assert!(avatar.is_none());
+    }
+
+    #[test]
     fn process_google_callback_record_invalid_when_google_id_or_email_empty() {
         let pool = temp_pool();
         let gateway = AuthOmniauthSessionSqliteGateway::new(pool);

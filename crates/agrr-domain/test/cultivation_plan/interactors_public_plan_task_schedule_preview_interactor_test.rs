@@ -417,6 +417,97 @@ fn sorts_unscheduled_items_after_dated_tasks_in_preview() {
 }
 
 #[test]
+fn public_plan_sorts_and_limits_preview_across_multiple_fields() {
+    let mut snapshot = snapshot_with_items(&[("トマト作業", "2026-06-05")]);
+    snapshot.fields.push(TaskScheduleTimelineFieldRead {
+        id: 2,
+        name: "F2".into(),
+        crop_name: "キャベツ".into(),
+        area_sqm: 8.0,
+        field_cultivation_id: 10,
+        crop_id: 2,
+        cultivation_start_date: None,
+        cultivation_end_date: None,
+        task_options: vec![],
+        schedules: vec![TaskScheduleTimelineScheduleRead {
+            category: "fertilizing".into(),
+            items: vec![{
+                let mut item = schedule_item("追肥", "2026-06-01");
+                item.id = 99;
+                item
+            }],
+        }],
+    });
+    let mut output = SpyOutput {
+        success: Arc::new(Mutex::new(None)),
+        not_found_calls: Arc::new(Mutex::new(0)),
+    };
+    let plan_gateway = StubPlanGateway {
+        plan: Ok(public_plan_entity()),
+    };
+    let snapshot_gateway = StubSnapshotGateway {
+        snapshot: Ok(snapshot),
+        calls: Arc::new(Mutex::new(0)),
+    };
+    let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
+        &mut output,
+        42,
+        &plan_gateway,
+        &snapshot_gateway,
+    );
+    interactor.call().unwrap();
+
+    let dto = output.success.lock().unwrap().clone().expect("preview dto");
+    assert_eq!(dto.total_count, 2);
+    assert_eq!(dto.remaining_count, 0);
+    assert_eq!(
+        dto.items,
+        vec![
+            PublicPlanTaskSchedulePreviewItem {
+                scheduled_date: Some("2026-06-01".into()),
+                task_name: "追肥".into(),
+                crop_name: "キャベツ".into(),
+                category: "fertilizing".into(),
+            },
+            PublicPlanTaskSchedulePreviewItem {
+                scheduled_date: Some("2026-06-05".into()),
+                task_name: "トマト作業".into(),
+                crop_name: "トマト".into(),
+                category: "general".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn public_plan_propagates_task_schedule_sync_state_from_snapshot() {
+    let mut snapshot = snapshot_with_items(&[("作業", "2026-06-01")]);
+    snapshot.plan.task_schedule_sync_state = "syncing".into();
+
+    let mut output = SpyOutput {
+        success: Arc::new(Mutex::new(None)),
+        not_found_calls: Arc::new(Mutex::new(0)),
+    };
+    let plan_gateway = StubPlanGateway {
+        plan: Ok(public_plan_entity()),
+    };
+    let snapshot_gateway = StubSnapshotGateway {
+        snapshot: Ok(snapshot),
+        calls: Arc::new(Mutex::new(0)),
+    };
+    let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
+        &mut output,
+        42,
+        &plan_gateway,
+        &snapshot_gateway,
+    );
+    interactor.call().unwrap();
+
+    let dto = output.success.lock().unwrap().clone().expect("preview dto");
+    assert_eq!(dto.task_schedule_sync_state, "syncing");
+}
+
+#[test]
 fn missing_task_schedule_timeline_returns_not_found_without_success() {
     let mut output = SpyOutput {
         success: Arc::new(Mutex::new(None)),
