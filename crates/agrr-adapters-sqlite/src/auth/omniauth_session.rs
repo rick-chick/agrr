@@ -134,13 +134,15 @@ mod tests {
         let pool = SqlitePool::new(path.to_str().unwrap());
         pool.with_write(|conn| {
             conn.execute_batch(
-                "CREATE TABLE users (
+                "                CREATE TABLE users (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   email TEXT, name TEXT, google_id TEXT,
                   avatar_url TEXT, is_anonymous INTEGER DEFAULT 0,
                   admin INTEGER DEFAULT 0,
                   created_at TEXT, updated_at TEXT
                 );
+                CREATE UNIQUE INDEX index_users_on_email ON users (email)
+                  WHERE is_anonymous = 0;
                 CREATE TABLE sessions (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   session_id TEXT NOT NULL UNIQUE,
@@ -343,6 +345,29 @@ mod tests {
         let (name, avatar) = user_name_and_avatar(&pool, registered_id);
         assert!(name.is_none());
         assert!(avatar.is_none());
+    }
+
+    #[test]
+    fn process_google_callback_returns_infrastructure_error_when_email_belongs_to_other_google_id(
+    ) {
+        let pool = temp_pool();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO users (email, name, google_id, avatar_url, is_anonymous, admin, created_at, updated_at) \
+                 VALUES (?1, NULL, ?2, NULL, 0, 0, datetime('now'), datetime('now'))",
+                params!["taken@example.com", "gid-existing"],
+            )
+        })
+        .unwrap();
+
+        let gateway = AuthOmniauthSessionSqliteGateway::new(pool);
+        let result = gateway.process_google_callback(&GoogleOAuthUserInfo {
+            google_id: "gid-other".into(),
+            email: "taken@example.com".into(),
+        });
+        assert_eq!(result.status, OmniauthCallbackStatus::InfrastructureError);
+        assert!(result.user_id.is_none());
+        assert!(result.session_id.is_none());
     }
 
     #[test]

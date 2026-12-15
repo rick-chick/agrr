@@ -559,6 +559,83 @@ mod tests {
     }
 
     #[test]
+    fn login_page_omits_disallowed_return_to_query() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let _guard = crate::auth_return_to::oauth_env_test_lock::env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+
+        let state = test_app_state(test_pool_with_plan(1).pool);
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let return_to: String =
+            url::form_urlencoded::byte_serialize(b"https://evil.example/phish").collect();
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .uri(format!("/auth/login?return_to={return_to}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::TEMPORARY_REDIRECT, response.status());
+        let location = response
+            .headers()
+            .get(axum::http::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(location, "http://127.0.0.1:4200/login");
+
+        std::env::remove_var("FRONTEND_URL");
+    }
+
+    #[test]
+    fn login_page_locale_prefixed_route_redirects_like_plain_login() {
+        use crate::test_support::{test_app_state, test_pool_with_plan};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let _guard = crate::auth_return_to::oauth_env_test_lock::env_test_lock();
+        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200");
+
+        let state = test_app_state(test_pool_with_plan(1).pool);
+        let app = routes().with_state(state);
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let return_to: String =
+            url::form_urlencoded::byte_serialize(b"http://127.0.0.1:4200/plans").collect();
+        let response = rt.block_on(async {
+            app.oneshot(
+                Request::builder()
+                    .uri(format!("/ja/auth/login?return_to={return_to}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        });
+
+        assert_eq!(StatusCode::TEMPORARY_REDIRECT, response.status());
+        let location = response
+            .headers()
+            .get(axum::http::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(
+            location,
+            "http://127.0.0.1:4200/login?return_to=http%3A%2F%2F127.0.0.1%3A4200%2Fplans"
+        );
+
+        std::env::remove_var("FRONTEND_URL");
+    }
+
+    #[test]
     fn post_logout_returns_see_other() {
         use crate::test_support::{test_app_state, test_pool_with_plan};
         use axum::body::Body;

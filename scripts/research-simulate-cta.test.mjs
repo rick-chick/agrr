@@ -17,6 +17,7 @@ import {
   isResearchEntrySchedulePage,
   isResearchRequirementsPage,
   listAllResearchCtaHtmlPaths,
+  listResearchEntryScheduleHtmlPaths,
   listResearchRequirementsHtmlPaths,
   pageTypeFromResearchPath,
   verifyAllResearchRequirementsCtaScripts
@@ -228,6 +229,23 @@ describe('listAllResearchCtaHtmlPaths', () => {
     assert.ok(
       paths.includes(
         'research_reports/tomato/01_environmental_requirements/temperature_requirements.html'
+      )
+    );
+  });
+});
+
+describe('listResearchEntryScheduleHtmlPaths', () => {
+  it('lists all 60 npk and major_pests pages (15 crops x JA/EN x 2 types)', () => {
+    const paths = listResearchEntryScheduleHtmlPaths(RESEARCH_DIR);
+    assert.equal(paths.length, 60);
+    assert.ok(
+      paths.includes(
+        'research_reports/tomato/02_nutrition/npk_absorption.html'
+      )
+    );
+    assert.ok(
+      paths.includes(
+        'en/research_reports/tomato/03_pest_disease/major_pests.html'
       )
     );
   });
