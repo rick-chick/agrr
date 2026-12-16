@@ -4,6 +4,11 @@ import { join } from 'node:path';
 const REQUIRED_WORKFLOW_SNIPPETS = [
   'check-hardcoded-i18n:enforce',
   'npm run check-hardcoded-i18n:enforce',
+  'ga4-report lib unit tests',
+  '.cursor/skills/ga4-report/scripts/ga4-report-lib.test.mjs',
+  'playwright analytics block unit tests',
+  'e2e/analytics-block-lib.test.mjs',
+  'inject-research-google-analytics.test.mjs',
 ];
 
 /**
