@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
+import {
+  listResearchHtmlPathsWithGa,
+  verifyAllResearchHtmlGaSnippets,
+  verifyResearchGaSnippetInContent,
+} from './inject-research-google-analytics-lib.mjs';
+
 const REPO_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../../..');
+const RESEARCH_DIR = join(REPO_ROOT, 'public/research');
 const RUBY_SCRIPT = join(
   REPO_ROOT,
   '.cursor/skills/research-tools/scripts/inject-research-google-analytics.rb',
@@ -14,6 +21,23 @@ const SAMPLE_HTML = join(REPO_ROOT, 'public/research/404.html');
 function readRubySource() {
   return readFileSync(RUBY_SCRIPT, 'utf8');
 }
+
+describe('verifyResearchGaSnippetInContent', () => {
+  it('rejects missing markers and static gtag.js injection', () => {
+    assert.deepEqual(verifyResearchGaSnippetInContent('<html></html>'), [
+      'missing agrr-research-ga markers',
+    ]);
+
+    const badBlock = `<!-- agrr-research-ga:start -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-X"></script>
+<!-- agrr-research-ga:end -->`;
+    assert.ok(
+      verifyResearchGaSnippetInContent(badBlock).some((e) =>
+        e.includes('static gtag.js'),
+      ),
+    );
+  });
+});
 
 describe('inject-research-google-analytics.rb SNIPPET contract', () => {
   it('limits GA to agrr.net / www.agrr.net via location.hostname guard', () => {
@@ -49,20 +73,37 @@ describe('inject-research-google-analytics.rb SNIPPET contract', () => {
   });
 });
 
+describe('public/research GA snippet inventory', () => {
+  it('lists 124 static HTML pages with agrr-research-ga markers', () => {
+    const paths = listResearchHtmlPathsWithGa(RESEARCH_DIR);
+    assert.equal(paths.length, 124);
+    assert.ok(paths.includes('404.html'));
+    assert.ok(
+      paths.includes(
+        'research_reports/tomato/02_nutrition/npk_absorption.html',
+      ),
+    );
+    assert.ok(
+      paths.includes(
+        'en/research_reports/tomato/03_pest_disease/major_pests.html',
+      ),
+    );
+  });
+
+  it('every generated page passes hostname guard and dynamic gtag contract', () => {
+    const { paths, failures } = verifyAllResearchHtmlGaSnippets(RESEARCH_DIR);
+    assert.equal(paths.length, 124);
+    assert.deepEqual(
+      failures,
+      [],
+      failures.map((f) => `${f.path}: ${f.errors.join(', ')}`).join('\n'),
+    );
+  });
+});
+
 describe('public/research/404.html GA snippet', () => {
   it('has hostname guard and no static gtag.js script tag', () => {
     const html = readFileSync(SAMPLE_HTML, 'utf8');
-    const gaBlock =
-      html.match(/<!-- agrr-research-ga:start -->[\s\S]*?<!-- agrr-research-ga:end -->/)?.[0] ??
-      '';
-    assert.ok(gaBlock.length > 0, '404.html must contain agrr-research-ga block');
-    assert.match(gaBlock, /location\.hostname/, 'generated HTML must guard on hostname');
-    assert.match(gaBlock, /agrr\.net/);
-    assert.match(gaBlock, /www\.agrr\.net/);
-    assert.doesNotMatch(
-      gaBlock,
-      /<script\s+async\s+src=["']https:\/\/www\.googletagmanager\.com\/gtag\/js/,
-      'generated HTML must not use static gtag.js tag',
-    );
+    assert.deepEqual(verifyResearchGaSnippetInContent(html), []);
   });
 });
