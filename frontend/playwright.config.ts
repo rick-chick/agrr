@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+import { ANALYTICS_HOST_RESOLVER_RULES } from './e2e/analytics-block-lib.mjs';
+
 const useDevSession = !!process.env.E2E_CAPTURE_DEV_SESSION;
 
 const ngServe = {
@@ -40,6 +42,9 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
+        launchOptions: {
+          args: [`--host-resolver-rules=${ANALYTICS_HOST_RESOLVER_RULES}`],
+        },
         ...(useDevSession ? { storageState: 'e2e/.auth/dev-session.json' } : {}),
       },
     },

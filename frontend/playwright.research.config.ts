@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+import { ANALYTICS_HOST_RESOLVER_RULES } from './e2e/analytics-block-lib.mjs';
+
 /**
  * Static research HTML under public/ — no ng serve or API required.
  * Serves from repo public/ via serve-research-local.py on :8775.
@@ -18,7 +20,17 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: {
+          args: [`--host-resolver-rules=${ANALYTICS_HOST_RESOLVER_RULES}`],
+        },
+      },
+    },
+  ],
   webServer: {
     command: 'python3 .cursor/skills/research-tools/scripts/serve-research-local.py --port 8775',
     cwd: '..',

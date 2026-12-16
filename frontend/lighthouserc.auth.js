@@ -3,6 +3,7 @@ const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 
 const { thresholds } = require('./scripts/lighthouse-ci-routes.json');
+const { ANALYTICS_BLOCKED_URL_PATTERNS } = require('./scripts/lighthouse-ci-lhci-settings-lib.mjs');
 
 const generatedPath = join(__dirname, 'scripts/lighthouse-ci-auth-urls.generated.json');
 const generated = JSON.parse(readFileSync(generatedPath, 'utf8'));
@@ -36,6 +37,7 @@ module.exports = {
       puppeteerScript: './scripts/lighthouse-ci-auth-puppeteer.cjs',
       settings: {
         preset: 'desktop',
+        blockedUrlPatterns: ANALYTICS_BLOCKED_URL_PATTERNS,
         chromeFlags: '--no-sandbox --disable-dev-shm-usage',
         ...(chromePath ? { chromePath } : {}),
       },

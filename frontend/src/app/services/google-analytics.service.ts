@@ -1,7 +1,18 @@
 import { Injectable } from '@angular/core';
 import { COOKIE_CONTROL_UI_DISABLED } from '../core/cookie-consent-policy';
 import { getGoogleAdsConversionId } from '../core/google-ads-runtime-config';
+import { PRODUCTION_SITE_ORIGIN } from '../core/seo/seo-site-origin';
 import { environment } from '../../environments/environment';
+
+const PRODUCTION_SITE_APEX_HOST = new URL(PRODUCTION_SITE_ORIGIN).hostname;
+
+/** Fail-closed: only the canonical production apex and www host may send GA/Ads tags. */
+export function isGoogleAnalyticsAllowedHost(hostname: string): boolean {
+  return (
+    hostname === PRODUCTION_SITE_APEX_HOST ||
+    hostname === `www.${PRODUCTION_SITE_APEX_HOST}`
+  );
+}
 
 export type ConsentStatus = 'granted' | 'denied';
 
@@ -17,7 +28,10 @@ export interface GoogleAdsConversionPayload {
 export class GoogleAnalyticsService {
   private readonly measurementId = environment.googleAnalyticsMeasurementId;
   private readonly storageKey = 'cookieConsentStatus';
-  private readonly isEnabled = environment.enableGoogleAnalytics;
+  private readonly isEnabled =
+    environment.enableGoogleAnalytics &&
+    typeof window !== 'undefined' &&
+    isGoogleAnalyticsAllowedHost(window.location.hostname);
   private readonly defaultConsent = {
     ad_storage: 'denied',
     ad_user_data: 'denied',

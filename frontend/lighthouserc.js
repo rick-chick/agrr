@@ -1,4 +1,5 @@
 const { publicRoutes, thresholds } = require('./scripts/lighthouse-ci-routes.json');
+const { ANALYTICS_BLOCKED_URL_PATTERNS } = require('./scripts/lighthouse-ci-lhci-settings-lib.mjs');
 
 /**
  * Public prerender routes — Lighthouse **desktop** preset (lab, static dist).
@@ -18,6 +19,7 @@ module.exports = {
       numberOfRuns: 1,
       settings: {
         preset: 'desktop',
+        blockedUrlPatterns: ANALYTICS_BLOCKED_URL_PATTERNS,
         chromeFlags: '--no-sandbox --disable-dev-shm-usage',
       },
     },
