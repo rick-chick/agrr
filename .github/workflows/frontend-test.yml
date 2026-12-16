@@ -109,9 +109,13 @@ jobs:
         working-directory: frontend
         run: node --test e2e/resolve-capture-urls-scope.test.mjs
 
+      - name: playwright analytics block unit tests
+        working-directory: frontend
+        run: node --test e2e/analytics-block-lib.test.mjs
+
       - name: verify-lighthouse-ci-workflow unit tests
         working-directory: ${{ github.workspace }}
-        run: node --test scripts/verify-lighthouse-ci-workflow.test.mjs frontend/scripts/lighthouse-auth-route-bundle-boundary.test.mjs
+        run: node --test scripts/verify-lighthouse-ci-workflow.test.mjs frontend/scripts/lighthouse-auth-route-bundle-boundary.test.mjs frontend/scripts/lighthouse-ci-lhci-settings-lib.test.mjs
 
       - name: verify-frontend-test-ci-workflow unit tests
         working-directory: ${{ github.workspace }}
@@ -246,7 +250,7 @@ jobs:
 
       - name: research base path guard unit tests
         working-directory: ${{ github.workspace }}
-        run: node --test .cursor/skills/research-tools/scripts/research-base-path-guard-lib.test.mjs
+        run: node --test .cursor/skills/research-tools/scripts/research-base-path-guard-lib.test.mjs .cursor/skills/research-tools/scripts/inject-research-google-analytics.test.mjs
 
       - name: research hreflang unit tests
         working-directory: ${{ github.workspace }}

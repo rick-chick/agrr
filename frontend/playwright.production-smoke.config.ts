@@ -1,10 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
+import { ANALYTICS_HOST_RESOLVER_RULES } from './e2e/analytics-block-lib.mjs';
+
 /**
  * Phase C: 本番 CDN + LB + agrr-production 向けの限定スモーク。
  * - mock ログイン不可（E2E_PRODUCTION=1）
  * - webServer なし（https://agrr.net を直接叩く）
  * - workers=1・単一 spec 実行を想定
+ * - Chromium host-resolver-rules で GA/タグマネージャーへの送信を遮断（本番 GA4 を汚さない）
  */
 export default defineConfig({
   testDir: './e2e',
@@ -23,7 +26,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: {
+          args: [`--host-resolver-rules=${ANALYTICS_HOST_RESOLVER_RULES}`],
+        },
+      },
     },
   ],
 });

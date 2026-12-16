@@ -1,3 +1,12 @@
+/** CDP Network.setBlockedURLs globs — keep LHCI lab runs from hitting production GA. */
+export const ANALYTICS_BLOCKED_URL_PATTERNS = [
+  '*google-analytics.com*',
+  '*googletagmanager.com*',
+  '*analytics.google.com*',
+  '*doubleclick.net*',
+  '*googleadservices.com*',
+];
+
 /**
  * Maps semantic Lighthouse CI route presets to valid LHCI collect.settings.
  * LHCI 0.14+ only accepts preset: desktop | perf | experimental — not "mobile".
@@ -16,8 +25,9 @@ export function collectSettingsForPreset(preset) {
         deviceScaleFactor: 1.75,
         disabled: false,
       },
+      blockedUrlPatterns: ANALYTICS_BLOCKED_URL_PATTERNS,
     };
   }
 
-  return { preset };
+  return { preset, blockedUrlPatterns: ANALYTICS_BLOCKED_URL_PATTERNS };
 }

@@ -31,6 +31,19 @@ const REQUIRED_LIGHTHOUSE_RC_SNIPPETS = [
   "'warn'",
 ];
 
+/** Analytics must not reach production GA during LHCI (CDP Network.setBlockedURLs). */
+const REQUIRED_SETTINGS_LIB_ANALYTICS_SNIPPETS = [
+  'ANALYTICS_BLOCKED_URL_PATTERNS',
+  'blockedUrlPatterns',
+  'google-analytics.com',
+  'googletagmanager.com',
+];
+
+const REQUIRED_LIGHTHOUSE_RC_ANALYTICS_SNIPPETS = [
+  'ANALYTICS_BLOCKED_URL_PATTERNS',
+  'blockedUrlPatterns',
+];
+
 const REQUIRED_ROUTES_JSON_KEYS = [
   'publicRoutes',
   'mobilePublicRoute',
@@ -83,12 +96,29 @@ export async function verifyLighthouseCiWorkflow(repoRoot) {
     errors.push(`missing script: ${scriptPath}`);
   }
 
+  const settingsLibPath = join(repoRoot, 'frontend/scripts/lighthouse-ci-lhci-settings-lib.mjs');
+  try {
+    const settingsLibText = await readFile(settingsLibPath, 'utf8');
+    for (const snippet of REQUIRED_SETTINGS_LIB_ANALYTICS_SNIPPETS) {
+      if (!settingsLibText.includes(snippet)) {
+        errors.push(`lighthouse-ci-lhci-settings-lib.mjs missing analytics block snippet: ${snippet}`);
+      }
+    }
+  } catch {
+    errors.push(`missing settings lib: ${settingsLibPath}`);
+  }
+
   const lighthouseRcPath = join(repoRoot, 'frontend/lighthouserc.js');
   try {
     const rcText = await readFile(lighthouseRcPath, 'utf8');
     for (const snippet of REQUIRED_LIGHTHOUSE_RC_SNIPPETS) {
       if (!rcText.includes(snippet)) {
         errors.push(`lighthouserc.js missing required snippet: ${snippet}`);
+      }
+    }
+    for (const snippet of REQUIRED_LIGHTHOUSE_RC_ANALYTICS_SNIPPETS) {
+      if (!rcText.includes(snippet)) {
+        errors.push(`lighthouserc.js missing analytics block snippet: ${snippet}`);
       }
     }
   } catch {
@@ -100,6 +130,14 @@ export async function verifyLighthouseCiWorkflow(repoRoot) {
     const mobileText = await readFile(mobileRcPath, 'utf8');
     if (!mobileText.includes('mobilePublicRoute.preset') && !mobileText.includes("'mobile'")) {
       errors.push('lighthouserc.mobile-public.js missing mobile preset');
+    }
+    if (!mobileText.includes('collectSettingsForPreset')) {
+      errors.push(
+        'lighthouserc.mobile-public.js must use collectSettingsForPreset (analytics blocked via settings lib)',
+      );
+    }
+    if (!mobileText.includes('lighthouse-ci-lhci-settings-lib.mjs')) {
+      errors.push('lighthouserc.mobile-public.js must import lighthouse-ci-lhci-settings-lib.mjs');
     }
   } catch {
     errors.push(`missing config: ${mobileRcPath}`);
@@ -113,6 +151,11 @@ export async function verifyLighthouseCiWorkflow(repoRoot) {
     }
     if (!authText.includes('chromePath')) {
       errors.push('lighthouserc.auth.js missing chromePath for puppeteerScript mode');
+    }
+    for (const snippet of REQUIRED_LIGHTHOUSE_RC_ANALYTICS_SNIPPETS) {
+      if (!authText.includes(snippet)) {
+        errors.push(`lighthouserc.auth.js missing analytics block snippet: ${snippet}`);
+      }
     }
   } catch {
     errors.push(`missing config: ${authRcPath}`);

@@ -1,12 +1,39 @@
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest';
 import { environment } from '../../environments/environment';
-import { GoogleAnalyticsService } from './google-analytics.service';
+import {
+  GoogleAnalyticsService,
+  isGoogleAnalyticsAllowedHost
+} from './google-analytics.service';
+
+function stubHostname(hostname: string): void {
+  Object.defineProperty(window, 'location', {
+    value: { ...window.location, hostname },
+    writable: true,
+    configurable: true
+  });
+}
+
+describe('isGoogleAnalyticsAllowedHost', () => {
+  it.each([
+    ['agrr.net', true],
+    ['www.agrr.net', true],
+    ['localhost', false],
+    ['127.0.0.1', false],
+    ['', false],
+    ['agrr-test.net', false],
+    ['evil.agrr.net', false],
+    ['agrr.net.evil.com', false]
+  ])('returns %s => %s', (hostname, expected) => {
+    expect(isGoogleAnalyticsAllowedHost(hostname)).toBe(expected);
+  });
+});
 
 describe('GoogleAnalyticsService', () => {
   let service: GoogleAnalyticsService;
   let storage: Record<string, string>;
 
   beforeEach(() => {
+    stubHostname('agrr.net');
     storage = {};
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => (key in storage ? storage[key] : null)),
@@ -144,5 +171,35 @@ describe('GoogleAnalyticsService', () => {
     window.gtag = vi.fn();
     service.trackAdsConversion({ send_to: '   ' });
     expect(window.gtag).not.toHaveBeenCalledWith('event', 'conversion', expect.anything());
+  });
+
+  describe('production hostname gate (fail-closed)', () => {
+    const measurementId = 'G-WNLSL6W4ZT';
+
+    beforeEach(() => {
+      environment.enableGoogleAnalytics = true;
+      environment.googleAnalyticsMeasurementId = measurementId;
+    });
+
+    it('does not initialize on localhost when enableGoogleAnalytics is true', () => {
+      stubHostname('localhost');
+      document.head.querySelectorAll(`script[data-ga="${measurementId}"]`).forEach((el) => el.remove());
+      const gtag = vi.fn();
+      window.gtag = gtag;
+
+      const localService = new GoogleAnalyticsService();
+
+      expect(document.head.querySelector(`script[data-ga="${measurementId}"]`)).toBeNull();
+      expect(gtag).not.toHaveBeenCalledWith('config', measurementId, expect.anything());
+
+      localService.trackPageView('/local');
+      expect(gtag).not.toHaveBeenCalledWith('event', 'page_view', expect.anything());
+
+      localService.trackEvent('ux_click', { foo: 1 });
+      expect(gtag).not.toHaveBeenCalledWith('event', 'ux_click', expect.anything());
+
+      localService.trackAdsConversion({ send_to: 'AW-1/label' });
+      expect(gtag).not.toHaveBeenCalledWith('event', 'conversion', expect.anything());
+    });
   });
 });
