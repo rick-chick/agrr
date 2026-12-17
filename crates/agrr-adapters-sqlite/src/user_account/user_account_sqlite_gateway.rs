@@ -74,16 +74,7 @@ impl UserAccountGateway for UserAccountSqliteGateway {
         &self,
         user_id: i64,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        self.pool.with_write_box(|conn| {
-            conn.execute_batch("BEGIN IMMEDIATE")?;
-            let result = delete_user_account_data(conn, user_id);
-            if result.is_ok() {
-                conn.execute_batch("COMMIT")?;
-            } else {
-                let _ = conn.execute_batch("ROLLBACK");
-            }
-            result
-        })
+        self.pool.with_write_transaction_box(|conn| delete_user_account_data(conn, user_id))
     }
 
     fn user_email(

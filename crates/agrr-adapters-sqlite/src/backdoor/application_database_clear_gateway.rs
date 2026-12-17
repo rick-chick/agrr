@@ -18,12 +18,10 @@ impl ApplicationDatabaseClearSqliteGateway {
 
 impl ApplicationDatabaseClearGateway for ApplicationDatabaseClearSqliteGateway {
     fn clear_application_data_preserving_anonymous_users(&self) -> ClearApplicationDataResult {
-        match self.pool.with_write(|conn| {
+        match self.pool.with_write_transaction(|conn| {
             let before = snapshot_core_counts(conn)?;
-            conn.execute_batch("BEGIN IMMEDIATE")?;
             delete_application_data(conn)?;
             let after = snapshot_core_counts(conn)?;
-            conn.execute_batch("COMMIT")?;
             Ok(ClearApplicationDataResult::success(before, after))
         }) {
             Ok(result) => result,
