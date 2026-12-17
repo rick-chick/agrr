@@ -169,7 +169,7 @@
 1. `SqlitePool` の読み取り・書き込みが毎クエリ `Connection::open()` を行わず、標準ライブラリベースのプール／常駐接続を再利用する（新規クレート依存なし）。
 2. サーバー接続で `PRAGMA busy_timeout`・`PRAGMA synchronous = NORMAL`・`PRAGMA temp_store = MEMORY`・`PRAGMA cache_size = -16000`・`PRAGMA mmap_size = 134217728`・読取接続 `PRAGMA query_only = ON`・書込接続 `PRAGMA journal_mode = WAL` が適用されていることがテストで確認できる。
 3. ネストトランザクションのロールバック・パニック時復旧・未終了手動トランザクション保護・並行読み書きテストがすべて GREEN。
-4. `crates/agrr-adapters-sqlite/src/` 内で `pool/mod.rs` 以外に `BEGIN IMMEDIATE` が残っていない。
+4. `crates/agrr-adapters-sqlite/src/` 内で `pool/` 配下（`pool/mod.rs`・`pool/scope.rs`）以外に `BEGIN IMMEDIATE` が残っていない。
 5. `crates/agrr-domain` に変更がない。
 6. `cargo test -p agrr-adapters-sqlite`・`run-test-rust-domain.sh`・`scripts/run-rust-contract-tests.sh`・`run-test-frontend.sh` がすべて GREEN で、遅延テストが増えていない。
 7. Docker 環境（`rebuild-restart.sh` 済み）で正常起動し、Litestream レプリケーションにエラーが発生しない。
@@ -181,3 +181,36 @@
 - **課題 03（非同期ワーカーからのブロッキング分離）**: 本課題の `SqlitePool` 設計（特に `scope.rs` のスレッド親和性）が課題 03 の `spawn_blocking` 境界の前提になる。
 - **課題 05（認証クエリ最適化）**: プール化完了後に API キー検索最適化・`prepare_cached` を組み合わせることで認証レイテンシをさらに削減できる。
 - **別タスク候補**: `FieldCultivationClimateSourceSqliteGateway`（`climate_source_gateway.rs:30`）の `SqlitePool` 経由化。
+
+---
+
+## 10. 検証・計測結果（証跡）
+
+### 10.1 マイクロベンチマーク（`--release`、WAL 有効一時 DB、各 1,000 回連続実行）
+
+| 操作 | 変更前（毎クエリ `Connection::open` + `busy_timeout`） | 変更後（`SqlitePool` 常駐接続 + PRAGMA） | 改善倍率 |
+|---|---:|---:|---:|
+| `with_read` × 1,000（`SELECT COUNT(*)`） | 199.83 ms | **4.68 ms** | **42.7x** |
+| `with_write` × 1,000（`INSERT`） | 254.58 ms | **17.55 ms** | **14.5x** |
+
+### 10.2 テストスイート結果
+
+| スイート | 結果 | 備考 |
+|---|---|---|
+| `cargo test -p agrr-adapters-sqlite pool::tests` | **18 passed / 0 failed** (0.01s) | PRAGMA（`mmap_size` 含む）・`:memory:` 分岐・接続再利用・`query_only`・パニック復旧・ネスト書込内 `with_read`・ネスト `COMMIT` 失敗時 `ROLLBACK`・異プール分離・並行読み書き。`pool/` の警告 0 件 |
+| `cargo test -p agrr-server` | **620 passed / 0 failed** | 全件 GREEN |
+| `.cursor/skills/test-common/scripts/run-test-rust-domain.sh` | **exit 0（全件 GREEN）** | `agrr-domain` + `agrr-migrate` |
+| `TZ=UTC .cursor/skills/test-common/scripts/run-test-frontend.sh` | **544 files / 6,361 passed / 0 failed** | JST 環境では既存の日時フォーマットテスト 2 件がタイムゾーン差で失敗するため `TZ=UTC` で検証 |
+| `AGRR_SERVER_CONTRACT_DOCKER_BUILD=1 scripts/run-rust-contract-tests.sh` | **165 passed / 5 failed** (16.15s) | SQLite プール起因 0 件。残り 5 件はいずれも test コンテナの glibc < 2.38 で `agrr` Python daemon が起動できず `daemon_unavailable` となる環境要因 |
+| `test-slow-detection` | **`Slow tests detected` 0 件** | 全テストログで未検出 |
+
+**既知の前提（本課題スコープ外）**:
+- `cargo test -p agrr-adapters-sqlite` の全件並列実行では、本変更以前からの既存テスト問題 15 件（テスト DDL カラム不足 5 件、`weather_data` の並列 env 競合 5 件＝`--test-threads=1` で PASS、`backdoor` テストの固定 `/tmp` パス残存 5 件）が失敗する。本変更によるリグレッションではないため、本 PR スコープ外（別課題）とする。
+
+### 10.3 Docker 再ビルド・Litestream 連携確認
+
+- `docker compose build agrr-server` にて release イメージのビルド成功を確認。
+- ホスト `:8080` が他プロセスで使用中だったため、`:18080` マッピングの隔離コンテナ（`agrr-agrr-server`）で `agrr-migrate schema run` → `litestream replicate`（v0.3.13）→ `agrr-server` を起動し以下を確認:
+  - `GET /up`: `200 OK`
+  - `GET /api/v1/public_plans/farms` 20 並列リクエスト: 全件 `200 OK`（0 ms 応答）
+  - Litestream レプリケーション: `snapshot written`（24,966 B / 4.85 ms）・`wal segment written`（37,112 B / 2.84 ms）、エラーログ 0 件
