@@ -137,8 +137,7 @@ impl OrganizationGateway for OrganizationSqliteGateway {
         &self,
         organization_id: i64,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        self.pool.with_write_box(|conn| {
-            conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.pool.with_write_transaction_box(|conn| {
             let _ = conn.execute(
                 "DELETE FROM organization_memberships WHERE organization_id = ?1",
                 params![organization_id],
@@ -148,10 +147,8 @@ impl OrganizationGateway for OrganizationSqliteGateway {
                 params![organization_id],
             )?;
             if deleted == 0 {
-                let _ = conn.execute_batch("ROLLBACK");
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
-            conn.execute_batch("COMMIT")?;
             Ok(())
         })
     }

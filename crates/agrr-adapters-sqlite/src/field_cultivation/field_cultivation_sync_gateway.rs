@@ -118,9 +118,7 @@ impl FieldCultivationSyncGateway for FieldCultivationSyncSqliteGateway {
             sync_apply.field_cultivation_ids_to_delete.len(),
         ));
 
-        self.pool.with_write_box(|conn| {
-            conn.execute("BEGIN IMMEDIATE", [])?;
-
+        self.pool.with_write_transaction_box(|conn| {
             let exists: Option<i64> = conn
                 .query_row(
                     "SELECT id FROM cultivation_plans WHERE id = ?1",
@@ -129,7 +127,6 @@ impl FieldCultivationSyncGateway for FieldCultivationSyncSqliteGateway {
                 )
                 .ok();
             if exists.is_none() {
-                let _ = conn.execute("ROLLBACK", []);
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
 
@@ -202,7 +199,6 @@ impl FieldCultivationSyncGateway for FieldCultivationSyncSqliteGateway {
                 "📊 [FieldCultivationSync] 完了: field_cultivations={count}"
             ));
 
-            conn.execute("COMMIT", [])?;
             Ok(())
         })
     }
