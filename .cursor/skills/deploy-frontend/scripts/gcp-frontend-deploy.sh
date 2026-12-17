@@ -52,16 +52,18 @@ if [ "$ENV" = "test" ]; then
   ENV_FILE=".env.gcp.frontend.test"
 fi
 
-if [ ! -f "$ENV_FILE" ]; then
-  die "Environment file '$ENV_FILE' not found. Create it or pass required env vars."
+if [ -f "$ENV_FILE" ]; then
+  # shellcheck disable=SC1090
+  set -a
+  # support lines like KEY=VALUE in env file
+  # Use '.' to source for POSIX-ish, but this script runs under bash
+  . "$ENV_FILE"
+  set +a
+else
+  if [ -z "${PROJECT_ID:-}" ] || [ -z "${BUCKET_NAME:-}" ] || [ -z "${API_BASE_URL:-}" ]; then
+    die "Environment file '$ENV_FILE' not found. Create it or pass required env vars."
+  fi
 fi
-
-# shellcheck disable=SC1090
-set -a
-# support lines like KEY=VALUE in env file
-# Use '.' to source for POSIX-ish, but this script runs under bash
-. "$ENV_FILE"
-set +a
 
 # Ensure required variables are present
 : "${PROJECT_ID:?PROJECT_ID must be set (from env file)}"

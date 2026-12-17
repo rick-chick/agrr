@@ -11,7 +11,7 @@ Angular フロントエンドを GCS バケット + Cloud CDN にデプロイす
 
 - `gcloud` / `gsutil` CLI がインストール・認証済み
 - Node.js / npm がインストール済み
-- `.env.gcp.frontend` がプロジェクトルートに存在
+- ローカル: `.env.gcp.frontend` がプロジェクトルートに存在（CI は `PROJECT_ID` / `BUCKET_NAME` / `API_BASE_URL` を環境変数で渡せばファイル不要）
 
 `.env.gcp.frontend` の必須項目:
 
@@ -33,7 +33,7 @@ Task Progress:
 - [ ] masterブランチにいるか
 - [ ] 未コミットの変更がないか
 - [ ] テストが通っているか
-- [ ] .env.gcp.frontend が存在するか
+- [ ] ローカルなら .env.gcp.frontend が存在するか（または必須 env が設定済みか）
 ```
 
 確認コマンド:
@@ -52,7 +52,7 @@ git status --short
 ```
 
 スクリプトの処理内容:
-1. `.env.gcp.frontend` から環境変数を読み込み
+1. `.env.gcp.frontend` があれば読み込み（なければ `PROJECT_ID` / `BUCKET_NAME` / `API_BASE_URL` が既に設定されていること）
 2. `scripts/generate-sitemap.mjs`（同スキル内）で `frontend/public/sitemap.xml` を生成
 3. `frontend/` で `npm ci` + `ng build --configuration=production`
 4. ビルド成果物を `static/` プレフィックス配下に再配置
