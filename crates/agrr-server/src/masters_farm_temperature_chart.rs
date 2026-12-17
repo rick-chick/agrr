@@ -6,7 +6,7 @@ use crate::masters_auth::MastersUserId;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
     FarmSqliteGateway, FarmTemperatureChartWeatherFromStorageGateway, UserLookupSqliteGateway,
-    UserOrganizationScopeSqliteGateway, WeatherDataGatewayBundle,
+    UserOrganizationScopeSqliteGateway,
 };
 use agrr_domain::farm::dtos::{
     FarmTemperatureChartInput, FarmTemperatureChartOutput, FarmTemperatureChartPoint,
@@ -46,9 +46,8 @@ async fn show_farm_temperature_chart(
     let user_id = auth.0;
     let pool = state.sqlite.clone();
     let farm_gateway = FarmSqliteGateway::new(pool.clone());
-    let weather_bundle = WeatherDataGatewayBundle::resolve(pool.clone())
-        .map_err(|_| internal_error())?;
-    let weather_gateway = FarmTemperatureChartWeatherFromStorageGateway::new(&weather_bundle);
+    let weather_gateway =
+        FarmTemperatureChartWeatherFromStorageGateway::new(state.weather_data.as_ref());
     let user_lookup = UserLookupSqliteGateway::new(pool.clone());
     let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
     let clock = SystemClock;

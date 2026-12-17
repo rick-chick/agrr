@@ -15,7 +15,6 @@ use crate::runtime_env;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
     InternalFarmWeatherReadSqliteGateway, InternalWeatherFetchStartSqliteGateway,
-    WeatherDataGatewayBundle,
 };
 use agrr_domain::shared::ports::{ClockPort, TranslatorPort};
 use agrr_domain::weather_data::dtos::{
@@ -71,17 +70,7 @@ async fn fetch_weather_data(
     }
 
     let pool = state.sqlite.clone();
-    let weather_bundle = match WeatherDataGatewayBundle::resolve(pool.clone()) {
-        Ok(bundle) => bundle,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "errors": [e.to_string()]})),
-            )
-                .into_response();
-        }
-    };
-    let gateway = InternalWeatherFetchStartSqliteGateway::new(pool, &weather_bundle);
+    let gateway = InternalWeatherFetchStartSqliteGateway::new(pool, state.weather_data.as_ref());
     let start_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
     let translator = PassthroughTranslator;
     let clock = SystemClock;
@@ -107,17 +96,7 @@ async fn weather_status(
     }
 
     let pool = state.sqlite.clone();
-    let weather_bundle = match WeatherDataGatewayBundle::resolve(pool.clone()) {
-        Ok(bundle) => bundle,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "errors": [e.to_string()]})),
-            )
-                .into_response();
-        }
-    };
-    let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, &weather_bundle);
+    let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, state.weather_data.as_ref());
     let translator = PassthroughTranslator;
     let mut presenter = WeatherStatusPresenter::default();
     let mut interactor =
@@ -135,17 +114,7 @@ async fn get_weather_data(
     }
 
     let pool = state.sqlite.clone();
-    let weather_bundle = match WeatherDataGatewayBundle::resolve(pool.clone()) {
-        Ok(bundle) => bundle,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "errors": [e.to_string()]})),
-            )
-                .into_response();
-        }
-    };
-    let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, &weather_bundle);
+    let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, state.weather_data.as_ref());
     let translator = PassthroughTranslator;
     let mut presenter = WeatherDataListPresenter::default();
     let mut interactor =

@@ -10,7 +10,7 @@ use time::{Date, Month};
 
 use super::weather_bulk_metadata::{plan_count_in_range, plan_historical_count_in_range, RangeCountPlan};
 use super::weather_bulk_metadata_gcs_sync::{
-    rebuild_bulk_metadata_from_gcs, refresh_bulk_metadata_after_upsert,
+    rebuild_bulk_metadata_from_gcs, refresh_bulk_metadata_from_year_files,
 };
 use super::weather_bulk_metadata_store::WeatherBulkMetadataStore;
 use super::weather_data_gateway::WeatherDataSqliteGateway;
@@ -66,6 +66,11 @@ impl WeatherDataGatewayBundle {
 
     pub fn sqlite(&self) -> &WeatherDataSqliteGateway {
         &self.sqlite
+    }
+
+    #[cfg(test)]
+    fn gcs_io_counts(&self) -> Option<(u64, u64, u64)> {
+        self.gcs.as_ref().map(WeatherDataGcsBulkGateway::io_counts)
     }
 
     fn metadata_store(&self) -> WeatherBulkMetadataStore {
@@ -344,10 +349,11 @@ impl WeatherDataGateway for WeatherDataGatewayBundle {
         weather_location_id: i64,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if let Some(gcs) = &self.gcs {
-            gcs.upsert_weather_data(weather_data_dtos, weather_location_id)
+            let updated_year_files = gcs
+                .upsert_weather_data_returning_year_files(weather_data_dtos, weather_location_id)
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
             let store = self.metadata_store();
-            refresh_bulk_metadata_after_upsert(gcs, &store, weather_location_id, weather_data_dtos)
+            refresh_bulk_metadata_from_year_files(&store, weather_location_id, &updated_year_files)
                 .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
             Ok(())
         } else {
@@ -380,12 +386,9 @@ impl WeatherDataGateway for WeatherDataGatewayBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::weather_data::gcs_weather_test_support::ENV_LOCK;
     use crate::weather_data::weather_bulk_metadata::{WeatherBulkMetadata, WeatherYearStats};
-    use agrr_adapters_gcs::GcsIoSnapshot;
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn validate_accepts_active_record_without_bucket() {
@@ -490,7 +493,6 @@ mod tests {
             .save(location_id, &prepopulated_metadata())
             .expect("save metadata");
 
-        let before = GcsIoSnapshot::capture();
         let bundle = WeatherDataGatewayBundle::resolve(pool).expect("bundle");
         bundle
             .latest_date(location_id)
@@ -502,12 +504,109 @@ mod tests {
                 Some(Date::from_calendar_date(2024, Month::December, 31).unwrap()),
             )
             .expect("count via metadata path");
-        let (reads, lists, writes) = before.delta_since();
+        let counts = bundle.gcs_io_counts().expect("gcs bundle");
 
         std::env::remove_var("WEATHER_DATA_STORAGE");
         std::env::remove_var("GCS_BUCKET");
         std::env::remove_var("WEATHER_DATA_LOCAL_ROOT");
 
-        assert_eq!((reads, lists, writes), (0, 0, 0));
+        assert_eq!(counts, (0, 0, 0));
+    }
+
+    #[test]
+    fn upsert_weather_data_updates_metadata_without_rereading_gcs_year_file() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("WEATHER_DATA_STORAGE", STORAGE_GCS);
+        std::env::set_var("GCS_BUCKET", "test-bucket");
+        std::env::set_var("WEATHER_DATA_LOCAL_ROOT", dir.path());
+
+        let (pool, location_id) = test_pool_with_location();
+        let bundle = WeatherDataGatewayBundle::resolve(pool.clone()).expect("bundle");
+
+        let dto = WeatherData::new(
+            Date::from_calendar_date(2025, Month::March, 10).unwrap(),
+            Some(15.0),
+            Some(5.0),
+            Some(10.0),
+            None,
+            None,
+            None,
+            None,
+        );
+
+        bundle
+            .upsert_weather_data(&[dto], location_id)
+            .expect("upsert");
+        let counts = bundle.gcs_io_counts().expect("gcs bundle");
+
+        std::env::remove_var("WEATHER_DATA_STORAGE");
+        std::env::remove_var("GCS_BUCKET");
+        std::env::remove_var("WEATHER_DATA_LOCAL_ROOT");
+
+        assert_eq!(counts, (1, 0, 1));
+        let meta = WeatherBulkMetadataStore::new(pool)
+            .load(location_id)
+            .expect("load metadata")
+            .expect("metadata saved");
+        assert_eq!(meta.earliest_date.as_deref(), Some("2025-03-10"));
+        assert_eq!(meta.latest_date.as_deref(), Some("2025-03-10"));
+        let stats = meta.years.get("2025").expect("2025 stats");
+        assert_eq!(stats.count, 1);
+        assert_eq!(stats.historical_count, 1);
+    }
+
+    #[test]
+    fn upsert_weather_data_across_multiple_years_reads_each_year_once() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("WEATHER_DATA_STORAGE", STORAGE_GCS);
+        std::env::set_var("GCS_BUCKET", "test-bucket");
+        std::env::set_var("WEATHER_DATA_LOCAL_ROOT", dir.path());
+
+        let (pool, location_id) = test_pool_with_location();
+        let bundle = WeatherDataGatewayBundle::resolve(pool.clone()).expect("bundle");
+
+        let dtos = vec![
+            WeatherData::new(
+                Date::from_calendar_date(2024, Month::December, 31).unwrap(),
+                Some(10.0),
+                Some(2.0),
+                Some(6.0),
+                None,
+                None,
+                None,
+                None,
+            ),
+            WeatherData::new(
+                Date::from_calendar_date(2025, Month::January, 1).unwrap(),
+                Some(11.0),
+                Some(3.0),
+                Some(7.0),
+                None,
+                None,
+                None,
+                None,
+            ),
+        ];
+
+        bundle
+            .upsert_weather_data(&dtos, location_id)
+            .expect("upsert");
+        let counts = bundle.gcs_io_counts().expect("gcs bundle");
+
+        std::env::remove_var("WEATHER_DATA_STORAGE");
+        std::env::remove_var("GCS_BUCKET");
+        std::env::remove_var("WEATHER_DATA_LOCAL_ROOT");
+
+        assert_eq!(counts, (2, 0, 2));
+        let meta = WeatherBulkMetadataStore::new(pool)
+            .load(location_id)
+            .expect("load metadata")
+            .expect("metadata saved");
+        assert_eq!(meta.earliest_date.as_deref(), Some("2024-12-31"));
+        assert_eq!(meta.latest_date.as_deref(), Some("2025-01-01"));
+        assert!(meta.years.contains_key("2024"));
+        assert!(meta.years.contains_key("2025"));
     }
 }
