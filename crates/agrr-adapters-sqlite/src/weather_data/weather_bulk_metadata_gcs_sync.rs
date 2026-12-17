@@ -1,9 +1,8 @@
 //! Refresh SQLite bulk metadata from GCS year files (`WEATHER_DATA_STORAGE=gcs`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use agrr_adapters_gcs::WeatherDataGcsBulkGateway;
-use agrr_domain::weather_data::dtos::WeatherData;
 use serde_json::Value;
 
 use super::weather_bulk_metadata::{
@@ -24,6 +23,22 @@ pub(crate) fn rebuild_bulk_metadata_from_gcs(
     store.save(weather_location_id, &metadata)
 }
 
+pub(crate) fn refresh_bulk_metadata_from_year_files(
+    store: &WeatherBulkMetadataStore,
+    weather_location_id: i64,
+    year_files: &BTreeMap<i32, BTreeMap<String, Value>>,
+) -> Result<(), String> {
+    if year_files.is_empty() {
+        return Ok(());
+    }
+    let mut metadata = store
+        .load(weather_location_id)?
+        .unwrap_or_default();
+    merge_year_files_into_metadata(&mut metadata, year_files);
+    store.save(weather_location_id, &metadata)
+}
+
+#[cfg(test)]
 pub(crate) fn refresh_bulk_metadata_years(
     gcs: &WeatherDataGcsBulkGateway,
     store: &WeatherBulkMetadataStore,
@@ -34,11 +49,7 @@ pub(crate) fn refresh_bulk_metadata_years(
         return Ok(());
     }
     let year_files = read_year_files(gcs, weather_location_id, years)?;
-    let mut metadata = store
-        .load(weather_location_id)?
-        .unwrap_or_default();
-    merge_year_files_into_metadata(&mut metadata, &year_files);
-    store.save(weather_location_id, &metadata)
+    refresh_bulk_metadata_from_year_files(store, weather_location_id, &year_files)
 }
 
 fn read_year_files(
@@ -67,16 +78,17 @@ fn metadata_from_year_files(
     metadata
 }
 
+#[cfg(test)]
 pub(crate) fn refresh_bulk_metadata_after_upsert(
     gcs: &WeatherDataGcsBulkGateway,
     store: &WeatherBulkMetadataStore,
     weather_location_id: i64,
-    weather_data_dtos: &[WeatherData],
+    weather_data_dtos: &[agrr_domain::weather_data::dtos::WeatherData],
 ) -> Result<(), String> {
     let years: Vec<i32> = weather_data_dtos
         .iter()
         .map(|dto| dto.date.year())
-        .collect::<BTreeSet<_>>()
+        .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
     refresh_bulk_metadata_years(gcs, store, weather_location_id, &years)

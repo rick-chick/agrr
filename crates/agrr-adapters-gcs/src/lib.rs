@@ -9,6 +9,7 @@ mod work_record_photo_store_gateway;
 mod predicted_weather_store_gateway;
 mod weather_data_gcs_gateway;
 mod weather_json;
+mod weather_year_cache;
 
 pub use gcs_io_counters::GcsIoSnapshot;
 pub use gcs_read_log::set_gcs_read_log_suffix;
@@ -19,3 +20,4 @@ pub use work_record_photo_store_gateway::WorkRecordPhotoGcsStore;
 pub use predicted_weather_store_gateway::PredictedWeatherGcsStoreGateway;
 pub use weather_data_gcs_gateway::WeatherDataGcsBulkGateway;
 pub use weather_json::{WeatherDataGcsConfig, WeatherDataGcsError, WeatherDataGcsReader, WeatherYearFile};
+pub use weather_year_cache::WeatherYearCacheConfig;

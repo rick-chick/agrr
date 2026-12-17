@@ -10,7 +10,6 @@ use agrr_adapters_agrr::FieldCultivationClimateAgrrGateway;
 use agrr_adapters_sqlite::{
     FieldCultivationClimateSourceSqliteGateway, FieldCultivationCropSqliteGateway,
     FieldCultivationWeatherDataFromStorageGateway, UserLookupSqliteGateway,
-    WeatherDataGatewayBundle,
 };
 use agrr_domain::field_cultivation::dtos::{
     FieldCultivationClimateDataInput, FieldCultivationClimateDataOutput,
@@ -167,14 +166,8 @@ async fn run_climate_data(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let pool = state.sqlite.clone();
     let db_path = pool.database_path();
-    let weather_bundle = WeatherDataGatewayBundle::resolve(pool.clone()).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": [e.to_string()]})),
-        )
-    })?;
     let weather_data =
-        FieldCultivationWeatherDataFromStorageGateway::new(&weather_bundle);
+        FieldCultivationWeatherDataFromStorageGateway::new(state.weather_data.as_ref());
     let climate_source = FieldCultivationClimateSourceSqliteGateway::new(db_path);
     let crop_gateway = FieldCultivationCropSqliteGateway::new(pool.clone());
     let agrr = FieldCultivationClimateAgrrGateway::from_env();

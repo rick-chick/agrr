@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use time::Date;
 
-static ENV_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Runs `f` with `GCS_BUCKET` + `WEATHER_DATA_LOCAL_ROOT` set; restores env afterward.
 pub fn with_local_gcs_root<F>(f: F)

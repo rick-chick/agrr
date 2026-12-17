@@ -6,7 +6,7 @@ use crate::adapters::SystemClock;
 use crate::farm_weather_fetch::run_farm_weather_fetch_block;
 use crate::jobs::JobStep;
 use crate::state::AppState;
-use agrr_adapters_sqlite::{SchedulerWeatherFarmListSqliteGateway, WeatherDataGatewayBundle};
+use agrr_adapters_sqlite::SchedulerWeatherFarmListSqliteGateway;
 use agrr_domain::internal_jobs::gateways::{
     EnqueueWeatherUpdateJobsResult, WeatherUpdateJobsEnqueueGateway,
 };
@@ -122,14 +122,8 @@ impl WeatherUpdateJobsEnqueueGateway for WeatherUpdateJobsEnqueueInProcessGatewa
         crate::farm_weather_fetch::run_pending_farm_weather_backfill(&self.state);
 
         let pool = self.state.sqlite.clone();
-        let weather_bundle = match WeatherDataGatewayBundle::resolve(pool.clone()) {
-            Ok(bundle) => bundle,
-            Err(message) => {
-                return EnqueueWeatherUpdateJobsResult::failure(message.to_string());
-            }
-        };
         let list_gateway =
-            SchedulerWeatherFarmListSqliteGateway::new(pool, &weather_bundle);
+            SchedulerWeatherFarmListSqliteGateway::new(pool, self.state.weather_data.as_ref());
         let schedule = SchedulerWeatherFetchScheduleAdapter::new(self.state.clone());
         let clock = SystemClock;
         let interactor =
