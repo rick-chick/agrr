@@ -103,8 +103,10 @@ use axum::http::{HeaderValue, Method};
 use axum::{routing::get, Router};
 use state::AppState;
 use std::net::SocketAddr;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowHeaders, CorsLayer};
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tower_http::CompressionLevel;
 use tracing::Level;
 
 pub async fn run_http_server() {
@@ -134,6 +136,24 @@ pub async fn run_http_server() {
         api_key_hash_backfill::run_api_key_hash_backfill(&api_key_backfill_state);
     });
 
+    let app = build_app(state);
+
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    tracing::info!("agrr-server listening on {addr}");
+    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
+    axum::serve(listener, app).await.expect("serve");
+}
+
+fn http_compression_layer() -> CompressionLayer {
+    // Precise(4): Brotli quality 4 (avoids default quality 11 CPU spike on 2 vCPU) and Gzip level 4.
+    CompressionLayer::new().quality(CompressionLevel::Precise(4))
+}
+
+pub fn build_app(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_credentials(true)
         .allow_methods([
@@ -148,12 +168,11 @@ pub async fn run_http_server() {
         .allow_headers(AllowHeaders::mirror_request())
         .allow_origin(parse_cors_origins());
 
-    let app = Router::new()
+    let http_routes = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/up", get(|| async { "ok" }))
         .merge(auth::routes())
         .merge(auth_api::routes())
-        .merge(cable::routes())
         .merge(plans::routes())
         .merge(task_schedules::routes())
         .merge(plan_vs_actual::routes())
@@ -184,6 +203,12 @@ pub async fn run_http_server() {
         .merge(ai_api::routes())
         .merge(backdoor::routes::routes())
         .fallback(fallback::api_not_migrated)
+        .layer(http_compression_layer());
+
+    // Keep `/cable` WebSocket upgrade outside `CompressionLayer` so 101 responses are untouched.
+    let app = Router::new()
+        .merge(http_routes)
+        .merge(cable::routes())
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
@@ -191,16 +216,7 @@ pub async fn run_http_server() {
         )
         .layer(cors)
         .with_state(state);
-    let app = security_headers::apply_security_headers_layer(app);
-
-    let port: u16 = std::env::var("PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(8080);
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    tracing::info!("agrr-server listening on {addr}");
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
-    axum::serve(listener, app).await.expect("serve");
+    security_headers::apply_security_headers_layer(app)
 }
 
 fn parse_cors_origins() -> Vec<HeaderValue> {
@@ -222,4 +238,251 @@ fn parse_cors_origins() -> Vec<HeaderValue> {
         .into_iter()
         .filter_map(|o| o.parse().ok())
         .collect()
+}
+
+#[cfg(test)]
+mod http_compression_tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{header, Request, StatusCode};
+    use futures_util::StreamExt;
+    use std::io::Read;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::client::IntoClientRequest,
+        tungstenite::http::header::{ACCEPT_ENCODING, SEC_WEBSOCKET_PROTOCOL},
+        tungstenite::http::HeaderValue as WsHeaderValue,
+    };
+    use tower::util::ServiceExt;
+
+    async fn build_test_app() -> (test_support::TestDb, Router) {
+        let db = test_support::test_pool_with_plan(1);
+        let pool = db.pool.clone();
+        let state = tokio::task::spawn_blocking(move || test_support::test_app_state(pool))
+            .await
+            .expect("app state");
+        (db, build_app(state))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn json_endpoint_returns_gzip_when_accepted() {
+        let (_db, app) = build_test_app().await;
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .header(header::ACCEPT_ENCODING, "gzip")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(StatusCode::OK, response.status());
+        assert_eq!(
+            Some("gzip"),
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+        );
+        let vary = response
+            .headers()
+            .get_all(header::VARY)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join(",")
+            .to_ascii_lowercase();
+        assert!(
+            vary.contains("accept-encoding"),
+            "expected Vary to include accept-encoding, got: {vary}"
+        );
+
+        let compressed = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        let mut decoder = flate2::read::GzDecoder::new(&compressed[..]);
+        let mut decoded = String::new();
+        decoder.read_to_string(&mut decoded).expect("gunzip");
+        let json: serde_json::Value = serde_json::from_str(&decoded).expect("json");
+        assert_eq!("ok", json["status"].as_str().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn json_endpoint_returns_brotli_when_accepted() {
+        let (_db, app) = build_test_app().await;
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .header(header::ACCEPT_ENCODING, "br")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(StatusCode::OK, response.status());
+        assert_eq!(
+            Some("br"),
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+        );
+        let vary = response
+            .headers()
+            .get_all(header::VARY)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join(",")
+            .to_ascii_lowercase();
+        assert!(
+            vary.contains("accept-encoding"),
+            "expected Vary to include accept-encoding, got: {vary}"
+        );
+
+        let compressed = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        let mut decoder = brotli::Decompressor::new(&compressed[..], 4096);
+        let mut decoded = String::new();
+        decoder.read_to_string(&mut decoded).expect("brotli decode");
+        let json: serde_json::Value = serde_json::from_str(&decoded).expect("json");
+        assert_eq!("ok", json["status"].as_str().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn json_endpoint_returns_uncompressed_without_accept_encoding() {
+        let (_db, app) = build_test_app().await;
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(StatusCode::OK, response.status());
+        assert!(
+            response.headers().get(header::CONTENT_ENCODING).is_none(),
+            "expected no Content-Encoding without Accept-Encoding"
+        );
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        let json: serde_json::Value = serde_json::from_slice(&bytes).expect("plain json");
+        assert_eq!("ok", json["status"].as_str().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn small_health_and_up_responses_are_not_compressed() {
+        for path in ["/up", "/health"] {
+            let (_db, app) = build_test_app().await;
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header(header::ACCEPT_ENCODING, "gzip, br")
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+
+            assert_eq!(StatusCode::OK, response.status(), "path={path}");
+            assert!(
+                response.headers().get(header::CONTENT_ENCODING).is_none(),
+                "responses under 32 bytes ({path}) must not be compressed"
+            );
+            let bytes = to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body bytes");
+            assert_eq!(b"ok", bytes.as_ref());
+        }
+    }
+
+    #[tokio::test]
+    async fn image_response_is_not_compressed() {
+        let payload = vec![0xABu8; 256];
+        let payload_clone = payload.clone();
+        let app = Router::new()
+            .route(
+                "/photo",
+                get(move || {
+                    let body = payload_clone.clone();
+                    async move {
+                        (
+                            [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))],
+                            body,
+                        )
+                    }
+                }),
+            )
+            .layer(http_compression_layer());
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/photo")
+                    .header(header::ACCEPT_ENCODING, "gzip, br")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(StatusCode::OK, response.status());
+        assert!(
+            response.headers().get(header::CONTENT_ENCODING).is_none(),
+            "image/jpeg responses must not be compressed"
+        );
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        assert_eq!(payload, bytes.as_ref());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cable_websocket_upgrade_works_with_accept_encoding_gzip() {
+        let db = test_support::test_pool_with_plan(1);
+        let state = tokio::task::spawn_blocking(move || test_support::test_app_state(db.pool))
+            .await
+            .expect("app state");
+        let app = build_app(state);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+
+        let url = format!("ws://{addr}/cable");
+        let mut request = url.into_client_request().expect("ws request");
+        request.headers_mut().insert(
+            SEC_WEBSOCKET_PROTOCOL,
+            WsHeaderValue::from_static("actioncable-v1-json"),
+        );
+        request
+            .headers_mut()
+            .insert(ACCEPT_ENCODING, WsHeaderValue::from_static("gzip, br"));
+
+        let (mut ws, response) = connect_async(request).await.expect("ws connect");
+        assert!(
+            response.headers().get("content-encoding").is_none(),
+            "101 upgrade response must not have Content-Encoding"
+        );
+        let frame = ws.next().await.expect("welcome frame").expect("frame ok");
+        let json: serde_json::Value =
+            serde_json::from_str(&frame.into_text().expect("text")).expect("json");
+        assert_eq!("welcome", json["type"].as_str().unwrap());
+    }
 }
