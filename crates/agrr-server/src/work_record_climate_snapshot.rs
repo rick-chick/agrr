@@ -3,8 +3,10 @@
 use agrr_adapters_agrr::FieldCultivationClimateAgrrGateway;
 use agrr_adapters_sqlite::{
     FieldCultivationClimateSourceSqliteGateway, FieldCultivationCropSqliteGateway,
-    FieldCultivationWeatherDataFromStorageGateway, SqlitePool, WeatherDataGatewayBundle,
+    FieldCultivationWeatherDataFromStorageGateway, SqlitePool,
 };
+use agrr_domain::weather_data::gateways::WeatherDataGateway;
+use std::sync::Arc;
 use agrr_domain::field_cultivation::dtos::{
     FieldCultivationClimateDataInput, FieldCultivationClimateDataOutput,
 };
@@ -42,6 +44,7 @@ impl FieldCultivationClimateDataOutputPort for CaptureClimatePresenter {
 
 pub struct WorkRecordClimateSnapshotService {
     pool: SqlitePool,
+    weather_data: Arc<dyn WeatherDataGateway>,
     predicted_weather: agrr_adapters_sqlite::PredictedWeatherGatewayBundle,
 }
 
@@ -49,6 +52,7 @@ impl WorkRecordClimateSnapshotService {
     pub fn from_state(state: &AppState) -> Self {
         Self {
             pool: state.sqlite.clone(),
+            weather_data: state.weather_data.clone(),
             predicted_weather: state.predicted_weather.clone(),
         }
     }
@@ -62,8 +66,8 @@ impl WorkRecordClimateSnapshotGateway for WorkRecordClimateSnapshotService {
     ) -> Result<WorkRecordClimateSnapshot, Box<dyn std::error::Error + Send + Sync>> {
         let pool = self.pool.clone();
         let db_path = pool.database_path();
-        let weather_bundle = WeatherDataGatewayBundle::resolve(pool.clone())?;
-        let weather_data = FieldCultivationWeatherDataFromStorageGateway::new(&weather_bundle);
+        let weather_data =
+            FieldCultivationWeatherDataFromStorageGateway::new(self.weather_data.as_ref());
         let climate_source = FieldCultivationClimateSourceSqliteGateway::new(db_path);
         let crop_gateway = FieldCultivationCropSqliteGateway::new(pool.clone());
         let agrr = FieldCultivationClimateAgrrGateway::from_env();

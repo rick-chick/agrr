@@ -376,9 +376,42 @@ mod tests {
 
     #[test]
     fn returns_true_and_leaves_plan_pending_before_bootstrap_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::Notify;
+
         let db = test_pool_with_plan(1);
         let pool = db.pool.clone();
-        let state = test_app_state(db.pool);
+        let mut state = test_app_state(db.pool);
+        // Occupy the single concurrency slot so bootstrap cannot start before we assert the
+        // synchronous post-enqueue status, eliminating any worker race.
+        let dispatcher = Arc::new(crate::jobs::JobChainDispatcher::with_max_concurrent_chains(
+            Some(1),
+        ));
+        let blocker_started = Arc::new(AtomicBool::new(false));
+        let release_blocker = Arc::new(Notify::new());
+        {
+            let started = Arc::clone(&blocker_started);
+            let release = Arc::clone(&release_blocker);
+            dispatcher.enqueue_chain(vec![JobStep {
+                name: "hold_slot",
+                run: Arc::new(move || {
+                    let started = Arc::clone(&started);
+                    let release = Arc::clone(&release);
+                    Box::pin(async move {
+                        started.store(true, Ordering::SeqCst);
+                        release.notified().await;
+                        true
+                    })
+                }),
+            }]);
+        }
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                blocker_started.load(Ordering::SeqCst)
+            }),
+            "blocker chain must acquire dispatcher slot"
+        );
+        state.optimization_chain_dispatcher = dispatcher;
 
         assert!(enqueue_private_plan_optimization_chain(
             1,
@@ -386,6 +419,8 @@ mod tests {
             &state
         ));
         assert_eq!(plan_status(&pool, 1), "pending");
+
+        release_blocker.notify_one();
     }
 
     #[test]

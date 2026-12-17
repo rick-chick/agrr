@@ -1,14 +1,13 @@
 //! Ruby: `AdjustWeatherPredictionActiveRecordGateway` — WeatherPredictionInteractor wiring for adjust/add_crop.
 
 use agrr_adapters_agrr::PredictionDaemonGateway;
-use agrr_adapters_sqlite::{SqlitePool, WeatherDataGatewayBundle};
 use agrr_domain::cultivation_plan::gateways::{
     AdjustWeatherPredictionGateway, WeatherPredictionService,
 };
 use agrr_domain::weather_data::dtos::{CultivationPlanWeather, WeatherLocation};
 use agrr_domain::shared::ports::LoggerPort;
 use agrr_domain::weather_data::gateways::{
-    PredictedWeatherMetadataGateway, PredictedWeatherStoreGateway,
+    PredictedWeatherMetadataGateway, PredictedWeatherStoreGateway, WeatherDataGateway,
 };
 use agrr_domain::cultivation_plan::normalizers::entry_schedule_weather_preparer;
 use agrr_domain::shared::hash::present;
@@ -25,19 +24,19 @@ use crate::weather_prediction_anchors::SystemWeatherPredictionAnchors;
 
 #[derive(Clone)]
 pub struct SqliteAdjustWeatherPredictionGateway {
-    pool: SqlitePool,
+    weather_gateway: Arc<dyn WeatherDataGateway>,
     metadata: Arc<dyn PredictedWeatherMetadataGateway>,
     store: Arc<dyn PredictedWeatherStoreGateway>,
 }
 
 impl SqliteAdjustWeatherPredictionGateway {
     pub fn new(
-        pool: SqlitePool,
+        weather_gateway: Arc<dyn WeatherDataGateway>,
         metadata: Arc<dyn PredictedWeatherMetadataGateway>,
         store: Arc<dyn PredictedWeatherStoreGateway>,
     ) -> Self {
         Self {
-            pool,
+            weather_gateway,
             metadata,
             store,
         }
@@ -45,7 +44,7 @@ impl SqliteAdjustWeatherPredictionGateway {
 
     pub fn from_state(state: &AppState) -> Self {
         Self::new(
-            state.sqlite.clone(),
+            state.weather_data.clone(),
             state.predicted_weather.metadata.clone(),
             state.predicted_weather.store.clone(),
         )
@@ -62,8 +61,7 @@ impl AdjustWeatherPredictionGateway for SqliteAdjustWeatherPredictionGateway {
             logger: StderrLogger,
             metadata: self.metadata.clone(),
             store: self.store.clone(),
-            weather_gateway: WeatherDataGatewayBundle::resolve(self.pool.clone())
-                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?,
+            weather_gateway: self.weather_gateway.clone(),
             prediction_gateway: PredictionDaemonGateway::from_env(),
             clock: SystemClock,
             anchors: SystemWeatherPredictionAnchors,
@@ -76,7 +74,7 @@ struct OwnedWeatherPredictionService {
     logger: StderrLogger,
     metadata: Arc<dyn PredictedWeatherMetadataGateway>,
     store: Arc<dyn PredictedWeatherStoreGateway>,
-    weather_gateway: WeatherDataGatewayBundle,
+    weather_gateway: Arc<dyn WeatherDataGateway>,
     prediction_gateway: PredictionDaemonGateway,
     clock: SystemClock,
     anchors: SystemWeatherPredictionAnchors,
@@ -91,7 +89,7 @@ impl OwnedWeatherPredictionService {
             self.weather_location.clone(),
             self.metadata.as_ref(),
             self.store.as_ref(),
-            &self.weather_gateway,
+            self.weather_gateway.as_ref(),
             &self.prediction_gateway,
             &self.logger,
             &self.clock,
@@ -920,8 +918,9 @@ mod tests {
     #[test]
     fn prediction_service_get_existing_prediction_returns_none_when_metadata_lookup_errors() {
         let db = crate::test_support::test_pool_with_plan(1);
+        let state = crate::test_support::test_app_state(db.pool);
         let gateway = SqliteAdjustWeatherPredictionGateway::new(
-            db.pool.clone(),
+            state.weather_data.clone(),
             Arc::new(ErrMetadataGateway),
             Arc::new(EmptyStoreGateway),
         );
@@ -952,8 +951,9 @@ mod tests {
             generated_at: "test".into(),
         };
         let db = crate::test_support::test_pool_with_plan(1);
+        let state = crate::test_support::test_app_state(db.pool);
         let gateway = SqliteAdjustWeatherPredictionGateway::new(
-            db.pool.clone(),
+            state.weather_data.clone(),
             Arc::new(OkMetadataGateway { metadata }),
             Arc::new(ErrStoreGateway),
         );
@@ -975,8 +975,9 @@ mod tests {
     fn prediction_service_get_existing_location_prediction_returns_none_when_metadata_lookup_errors(
     ) {
         let db = crate::test_support::test_pool_with_plan(1);
+        let state = crate::test_support::test_app_state(db.pool);
         let gateway = SqliteAdjustWeatherPredictionGateway::new(
-            db.pool.clone(),
+            state.weather_data.clone(),
             Arc::new(ErrMetadataGateway),
             Arc::new(EmptyStoreGateway),
         );

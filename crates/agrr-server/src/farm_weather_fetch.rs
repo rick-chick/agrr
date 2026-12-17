@@ -10,7 +10,6 @@ use crate::state::AppState;
 use agrr_adapters_agrr::WeatherDaemonGateway;
 use agrr_adapters_sqlite::{
     FarmSqliteGateway, PendingFarmWeatherBackfillSqliteGateway, WeatherDataFarmSqliteGateway,
-    WeatherDataGatewayBundle,
 };
 use agrr_domain::farm::interactors::PendingFarmWeatherBackfillInteractor;
 use agrr_domain::farm::calculators::FarmWeatherProgressCalculator;
@@ -166,13 +165,6 @@ pub async fn run_farm_weather_fetch_block(
     end_date: Date,
 ) {
     let pool = state.sqlite.clone();
-    let weather_data = match WeatherDataGatewayBundle::resolve(pool.clone()) {
-        Ok(bundle) => bundle,
-        Err(e) => {
-            tracing::warn!(?e, "weather data gateway resolve failed");
-            return;
-        }
-    };
     let farm_weather = WeatherDataFarmSqliteGateway::new(pool.clone());
     let farm_gateway = FarmSqliteGateway::new(pool);
     let agrr = WeatherDaemonGateway::from_env();
@@ -184,7 +176,7 @@ pub async fn run_farm_weather_fetch_block(
     );
     let interactor = {
         let base = FetchWeatherDataPerformInteractor::new(
-            &weather_data,
+            state.weather_data.as_ref(),
             &farm_weather,
             &advance,
             &record,

@@ -88,17 +88,15 @@ pub async fn run_bootstrap_step(
     let _step_span = crate::telemetry::optimization_step_span(plan_id, "bootstrap").entered();
     let result: Result<BootstrapData, String> = (|| {
         let pool = state.sqlite.clone();
-        let snap = load_chain_plan_snapshot(&pool, plan_id)?
+        let snap = load_chain_plan_snapshot(&pool, state.weather_data.as_ref(), plan_id)?
             .ok_or_else(|| "plan context not found".to_string())?;
         let clock = SystemClock;
         if snap.is_reference {
-            let bundle =
-                WeatherDataGatewayBundle::resolve(pool.clone()).map_err(|e| e.to_string())?;
             let anchors = SystemWeatherPredictionAnchors.anchors_for(clock.today());
             let historical_count = snap
                 .weather_location_id
                 .map(|wl_id| {
-                    bundle.historical_data_count(
+                    state.weather_data.historical_data_count(
                         wl_id,
                         anchors.training_start_date,
                         anchors.training_end_date,
@@ -177,6 +175,7 @@ fn chain_context_from_snapshot(snap: &ChainPlanSnapshot) -> ChainContext {
 
 fn load_chain_plan_snapshot(
     pool: &agrr_adapters_sqlite::SqlitePool,
+    weather_data: &dyn WeatherDataGateway,
     plan_id: i64,
 ) -> Result<Option<ChainPlanSnapshot>, String> {
     let base = pool.with_read(|conn| {
@@ -215,13 +214,9 @@ fn load_chain_plan_snapshot(
     };
 
     let latest_weather_date = match base.3 {
-        Some(wl_id) => {
-            let bundle =
-                WeatherDataGatewayBundle::resolve(pool.clone()).map_err(|e| e.to_string())?;
-            bundle
-                .latest_date(wl_id)
-                .map_err(|e| e.to_string())?
-        }
+        Some(wl_id) => weather_data
+            .latest_date(wl_id)
+            .map_err(|e| e.to_string())?,
         None => None,
     };
 
@@ -239,7 +234,10 @@ pub fn load_chain_context(
     pool: &agrr_adapters_sqlite::SqlitePool,
     plan_id: i64,
 ) -> Result<Option<ChainContext>, String> {
-    Ok(load_chain_plan_snapshot(pool, plan_id)?.map(|snap| chain_context_from_snapshot(&snap)))
+    let weather_bundle =
+        WeatherDataGatewayBundle::resolve(pool.clone()).map_err(|e| e.to_string())?;
+    Ok(load_chain_plan_snapshot(pool, &weather_bundle, plan_id)?
+        .map(|snap| chain_context_from_snapshot(&snap)))
 }
 
 struct ChainFetchPresenter;
@@ -299,15 +297,13 @@ pub fn run_fetch_weather_step(
         .farm_weather_fetch_locks
         .with_farm_lock(ctx.farm_id, || {
             let pool = state.sqlite.clone();
-            let weather_data = WeatherDataGatewayBundle::resolve(pool.clone())
-                .map_err(|e| format!("weather data gateway: {e}"))?;
             let farm_gateway = WeatherDataFarmSqliteGateway::new(pool);
             let agrr = WeatherDaemonGateway::from_env();
             let presenter = ChainFetchPresenter;
             let advance = ChainFetchAdvance { state };
             let record = NoopRecordBlock;
             let interactor = FetchWeatherDataPerformInteractor::new(
-                &weather_data,
+                state.weather_data.as_ref(),
                 &farm_gateway,
                 &advance,
                 &record,
@@ -361,8 +357,6 @@ pub fn run_weather_prediction_step(
 
     let pool = state.sqlite.clone();
     let wl = crate::cultivation_plan_weather_load::load_weather_location(&pool, plan_id)?;
-    let weather_data = WeatherDataGatewayBundle::resolve(pool.clone())
-        .map_err(|e| format!("weather data gateway: {e}"))?;
     let prediction = agrr_adapters_agrr::PredictionDaemonGateway::from_env();
     let logger = NoopLogger;
     let clock = SystemClock;
@@ -372,7 +366,7 @@ pub fn run_weather_prediction_step(
         wl,
         state.predicted_weather.metadata.as_ref(),
         state.predicted_weather.store.as_ref(),
-        &weather_data,
+        state.weather_data.as_ref(),
         &prediction,
         &logger,
         &clock,
@@ -626,6 +620,105 @@ mod tests {
             Some("failed"),
             "finalize rejection should advance optimization phase to failed"
         );
+    }
+
+    #[test]
+    fn bootstrap_step_uses_shared_app_state_weather_data_gateway() {
+        use agrr_domain::weather_data::dtos::WeatherData;
+        use agrr_domain::weather_data::gateways::{
+            WeatherDataGateway, WeatherDataStorageError, WeatherLocationRecord,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use time::macros::date;
+
+        struct SpyWeatherGateway {
+            latest_date_calls: Arc<AtomicUsize>,
+            historical_count_calls: Arc<AtomicUsize>,
+        }
+
+        impl WeatherDataGateway for SpyWeatherGateway {
+            fn weather_data_for_period(
+                &self,
+                _: i64,
+                _: Date,
+                _: Date,
+            ) -> Result<Vec<WeatherData>, WeatherDataStorageError> {
+                Ok(vec![])
+            }
+            fn weather_data_count(
+                &self,
+                _: i64,
+                _: Option<Date>,
+                _: Option<Date>,
+            ) -> Result<i64, WeatherDataStorageError> {
+                Ok(0)
+            }
+            fn historical_data_count(
+                &self,
+                _: i64,
+                _: Date,
+                _: Date,
+            ) -> Result<i64, WeatherDataStorageError> {
+                self.historical_count_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(7000)
+            }
+            fn earliest_date(&self, _: i64) -> Result<Option<Date>, WeatherDataStorageError> {
+                Ok(Some(date!(2020-01-01)))
+            }
+            fn latest_date(&self, _: i64) -> Result<Option<Date>, WeatherDataStorageError> {
+                self.latest_date_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(date!(2026-12-01)))
+            }
+            fn upsert_weather_data(
+                &self,
+                _: &[WeatherData],
+                _: i64,
+            ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+                Ok(())
+            }
+            fn find_by_coordinates(&self, _: f64, _: f64) -> Option<WeatherLocationRecord> {
+                None
+            }
+            fn find_or_create_weather_location(
+                &self,
+                _: f64,
+                _: f64,
+                _: Option<f64>,
+                _: Option<&str>,
+            ) -> Result<WeatherLocationRecord, Box<dyn std::error::Error + Send + Sync>> {
+                Err("unused".into())
+            }
+        }
+
+        let db = test_pool_with_plan(1);
+        db.pool
+            .with_write(|conn| {
+                conn.execute(
+                    "UPDATE farms SET weather_location_id = 42, is_reference = 1 WHERE id = 1",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("seed reference farm with weather_location_id");
+
+        let latest_calls = Arc::new(AtomicUsize::new(0));
+        let historical_calls = Arc::new(AtomicUsize::new(0));
+        let mut state = test_app_state(db.pool);
+        state.weather_data = Arc::new(SpyWeatherGateway {
+            latest_date_calls: Arc::clone(&latest_calls),
+            historical_count_calls: Arc::clone(&historical_calls),
+        });
+
+        let slot = BootstrapSlot::new(std::sync::OnceLock::new());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let ok = rt.block_on(run_bootstrap_step(&state, 1, "test", &slot));
+        assert!(ok, "bootstrap should succeed with spy weather gateway");
+        assert_eq!(latest_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(historical_calls.load(Ordering::SeqCst), 1);
     }
 }
 

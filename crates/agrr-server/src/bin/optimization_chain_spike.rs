@@ -403,8 +403,11 @@ fn optimize_allocate_inputs(
         snapshot.calculated_planning_end_date,
         snapshot.plan_metadata.clone(),
     );
+    let weather_bundle = std::sync::Arc::new(
+        WeatherDataGatewayBundle::resolve(pool.clone()).map_err(|e| e.to_string())?,
+    );
     let weather_gw = SqliteAdjustWeatherPredictionGateway::new(
-        pool.clone(),
+        weather_bundle,
         predicted.metadata.clone(),
         predicted.store.clone(),
     );
