@@ -76,10 +76,16 @@ impl<'a> NestedTransactionGuard<'a> {
     }
 
     fn commit(mut self) -> rusqlite::Result<()> {
-        self.finished = true;
         if self.began {
-            self.conn.execute_batch("COMMIT")?;
+            if let Err(err) = self.conn.execute_batch("COMMIT") {
+                if !self.conn.is_autocommit() {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                }
+                self.finished = true;
+                return Err(err);
+            }
         }
+        self.finished = true;
         Ok(())
     }
 }

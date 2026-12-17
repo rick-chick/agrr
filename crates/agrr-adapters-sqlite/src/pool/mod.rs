@@ -112,6 +112,12 @@ impl SqlitePool {
         if scope::is_active_for(pool_id) {
             return scope::with_borrow(pool_id, f);
         }
+        if scope::is_write_callback_active_for(pool_id) {
+            return scope::with_nested_write(pool_id, f);
+        }
+        if Self::is_memory_path(&self.inner.database_path) {
+            return self.with_write(f);
+        }
         let guard = self.acquire_read_connection()?;
         f(guard.connection())
     }
@@ -552,7 +558,7 @@ fn apply_connection_pragmas_to(
         let mmap = config.mmap_size_bytes;
         conn.execute_batch(&format!("PRAGMA mmap_size = {mmap};"))?;
     }
-    if !write {
+    if !write && !is_memory {
         conn.execute_batch("PRAGMA query_only = ON;")?;
     }
     Ok(())
@@ -701,6 +707,7 @@ mod tests {
         assert_eq!(pragma_int(conn, "temp_store"), 2);
         assert_eq!(pragma_int(conn, "busy_timeout"), busy_timeout_ms as i64);
         assert_eq!(pragma_int(conn, "cache_size"), DEFAULT_CACHE_SIZE_KIB);
+        assert_eq!(pragma_int(conn, "mmap_size"), DEFAULT_MMAP_SIZE_BYTES);
     }
 
     #[test]
@@ -1164,5 +1171,135 @@ mod tests {
             .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM tb", [], |row| row.get(0)))
             .unwrap();
         assert_eq!(count_b, 2);
+    }
+
+    #[test]
+    fn with_write_nested_transaction_allows_with_read_to_see_uncommitted_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested_read.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?;
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|_| {
+            let scoped = pool.with_write_transaction_scoped(|| {
+                pool.with_write_box(|conn| {
+                    conn.execute("INSERT INTO t (name) VALUES ('scoped')", [])?;
+                    Ok(())
+                })?;
+                let c: i64 = pool
+                    .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))?;
+                assert_eq!(c, 1);
+                Err::<(), Box<dyn std::error::Error + Send + Sync>>(Box::new(
+                    rusqlite::Error::ExecuteReturnedResults,
+                ))
+            });
+            assert!(scoped.is_err());
+            let c: i64 = pool
+                .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))?;
+            assert_eq!(c, 0);
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|_| {
+            let txn: rusqlite::Result<()> = pool.with_write_transaction(|conn| {
+                conn.execute("INSERT INTO t (name) VALUES ('txn')", [])?;
+                let c: i64 = pool
+                    .with_read(|inner| inner.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))?;
+                assert_eq!(c, 1);
+                Err(rusqlite::Error::ExecuteReturnedResults)
+            });
+            assert!(txn.is_err());
+            let c: i64 = pool
+                .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))?;
+            assert_eq!(c, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn nested_transaction_rolls_back_when_commit_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fk_nested.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (
+                   id INTEGER PRIMARY KEY,
+                   parent_id INTEGER REFERENCES parent(id)
+                     DEFERRABLE INITIALLY DEFERRED
+                 );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+
+            let err = pool.with_write_transaction(|inner| {
+                inner.execute("INSERT INTO child (parent_id) VALUES (999)", [])?;
+                Ok(())
+            });
+            assert!(err.is_err());
+
+            assert!(
+                conn.is_autocommit(),
+                "failed nested COMMIT must leave connection rolled back"
+            );
+
+            pool.with_write_transaction(|inner| {
+                inner.execute("INSERT INTO parent (id) VALUES (1)", [])?;
+                inner.execute("INSERT INTO child (parent_id) VALUES (1)", [])?;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    fn assert_memory_pragmas(conn: &Connection, busy_timeout_ms: u64) {
+        assert_eq!(pragma_int(conn, "synchronous"), 1);
+        assert_eq!(pragma_int(conn, "temp_store"), 2);
+        assert_eq!(pragma_int(conn, "busy_timeout"), busy_timeout_ms as i64);
+        assert_eq!(pragma_int(conn, "cache_size"), DEFAULT_CACHE_SIZE_KIB);
+        assert_eq!(pragma_string(conn, "journal_mode").to_lowercase(), "memory");
+        let mmap: i64 = conn
+            .query_row("PRAGMA mmap_size", [], |row| row.get(0))
+            .unwrap_or(0);
+        assert_eq!(mmap, 0);
+    }
+
+    #[test]
+    fn memory_database_skips_wal_and_mmap_pragmas() {
+        let busy = DEFAULT_BUSY_TIMEOUT_MS;
+        let pool = SqlitePool::new(":memory:");
+
+        pool.with_write(|conn| {
+            assert_memory_pragmas(conn, busy);
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY)")?;
+            conn.execute("INSERT INTO t DEFAULT VALUES", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_read(|conn| {
+            assert_memory_pragmas(conn, busy);
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))?;
+            assert_eq!(count, 1);
+            Ok(())
+        })
+        .unwrap();
     }
 }
