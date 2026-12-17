@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -74,6 +76,22 @@ describe('buildSiteStructuredDataGraph', () => {
         }
       ]
     });
+  });
+});
+
+describe('static index.html Organization JSON-LD', () => {
+  it('does not publish support@agrr.net on the Organization node', () => {
+    const html = readFileSync(join(process.cwd(), 'src/index.html'), 'utf8');
+    const match = html.match(
+      /id="site-structured-data"[^>]*type="application\/ld\+json"[^>]*>\s*([\s\S]*?)\s*<\/script>/
+    );
+    expect(match).not.toBeNull();
+
+    const structured = JSON.parse(match![1]) as { '@graph'?: Array<Record<string, unknown>> };
+    const organization = structured['@graph']?.find((node) => node['@type'] === 'Organization');
+    expect(organization).toBeDefined();
+    expect(organization).not.toHaveProperty('email');
+    expect(html).not.toContain('support@agrr.net');
   });
 });
 
