@@ -1,6 +1,5 @@
 //! In-process farm weather fetch jobs (`FetchWeatherDataJob` parity).
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use crate::adapters::SystemClock;
@@ -69,27 +68,21 @@ impl FetchWeatherDataEnqueuePort for FetchWeatherDataJobEnqueue {
             let start_date = block.start_date;
             let end_date = block.end_date;
             let delay_secs = weather_fetch_block_delay_secs(index);
-            steps.push(JobStep {
-                name: "fetch_farm_weather_data",
-                run: Arc::new(move || {
-                    let state = state.clone();
-                    Box::pin(async move {
-                        if delay_secs > 0 {
-                            tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-                        }
-                        run_farm_weather_fetch_block(
-                            &state,
-                            farm_id,
-                            latitude,
-                            longitude,
-                            start_date,
-                            end_date,
-                        )
-                        .await;
-                        true
-                    })
-                }),
-            });
+            steps.push(JobStep::blocking_after_delay(
+                "fetch_farm_weather_data",
+                Duration::from_secs(delay_secs),
+                move || {
+                    run_farm_weather_fetch_block_sync(
+                        &state,
+                        farm_id,
+                        latitude,
+                        longitude,
+                        start_date,
+                        end_date,
+                    );
+                    true
+                },
+            ));
         }
         self.state.weather_fetch_job_dispatcher.enqueue_chain(steps);
     }
@@ -157,6 +150,28 @@ impl RecordFarmWeatherBlockCompletedPort for RecordBlockAdapter<'_> {
 }
 
 pub async fn run_farm_weather_fetch_block(
+    state: &AppState,
+    farm_id: i64,
+    latitude: f64,
+    longitude: f64,
+    start_date: Date,
+    end_date: Date,
+) {
+    let state = state.clone();
+    let _ = crate::jobs::run_blocking_in_span(move || {
+        run_farm_weather_fetch_block_sync(
+            &state,
+            farm_id,
+            latitude,
+            longitude,
+            start_date,
+            end_date,
+        );
+    })
+    .await;
+}
+
+pub fn run_farm_weather_fetch_block_sync(
     state: &AppState,
     farm_id: i64,
     latitude: f64,

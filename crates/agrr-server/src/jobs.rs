@@ -6,24 +6,106 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::Semaphore;
-use tracing::info;
-use tracing::Instrument;
+use tracing::{error, info, Instrument};
 
 /// `true` = continue chain; `false` = abort remaining steps (plan failed or already terminal).
 pub type JobFuture = Pin<Box<dyn Future<Output = bool> + Send>>;
+
+/// Offload synchronous blocking work onto Tokio's blocking thread pool while propagating
+/// the caller's current [`tracing::Span`].
+pub async fn run_blocking_in_span<F, T>(f: F) -> Result<T, tokio::task::JoinError>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let span = tracing::Span::current();
+    tokio::task::spawn_blocking(move || span.in_scope(f)).await
+}
 
 pub struct JobStep {
     pub name: &'static str,
     pub run: Arc<dyn Fn() -> JobFuture + Send + Sync>,
 }
 
+impl JobStep {
+    /// Step whose body performs synchronous blocking work (SQLite, GCS, agrr daemon).
+    /// Runs on Tokio's blocking thread pool with the active `tracing::Span` propagated so
+    /// shared `agrr-job-worker` async workers are never starved.
+    pub fn blocking(name: &'static str, f: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        let f = Arc::new(f);
+        Self {
+            name,
+            run: Arc::new(move || {
+                let f = Arc::clone(&f);
+                Box::pin(async move {
+                    match run_blocking_in_span(move || f()).await {
+                        Ok(continue_chain) => continue_chain,
+                        Err(err) => {
+                            error!(step = name, error = %err, "job chain blocking step failed");
+                            false
+                        }
+                    }
+                })
+            }),
+        }
+    }
+
+    /// Blocking step executed after an async delay (e.g., debounce or staggered weather fetch).
+    pub fn blocking_after_delay(
+        name: &'static str,
+        delay: std::time::Duration,
+        f: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        let f = Arc::new(f);
+        Self {
+            name,
+            run: Arc::new(move || {
+                let f = Arc::clone(&f);
+                Box::pin(async move {
+                    if !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
+                    match run_blocking_in_span(move || f()).await {
+                        Ok(continue_chain) => continue_chain,
+                        Err(err) => {
+                            error!(step = name, error = %err, "job chain blocking step failed");
+                            false
+                        }
+                    }
+                })
+            }),
+        }
+    }
+}
+
+/// Process-wide dedicated Tokio runtime shared across all [`JobChainDispatcher`] instances.
+///
+/// Kept separate from the main HTTP runtime so synchronous work in job steps does not starve
+/// HTTP workers, while avoiding spawning a separate runtime + parked thread per dispatcher.
+pub fn shared_job_runtime_handle() -> Handle {
+    static SHARED_JOB_RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    SHARED_JOB_RUNTIME
+        .get_or_init(|| {
+            let worker_threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .max(2);
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(worker_threads)
+                .thread_name("agrr-job-worker")
+                .enable_all()
+                .build()
+                .expect("shared job chain runtime")
+        })
+        .handle()
+        .clone()
+}
+
 pub struct JobChainDispatcher {
     handle: Handle,
-    /// Keeps the runtime alive for the process lifetime.
-    _runtime: Arc<Runtime>,
     /// When set, limits how many chains may run their steps concurrently on this dispatcher.
     chain_semaphore: Option<Arc<Semaphore>>,
 }
@@ -34,21 +116,13 @@ impl JobChainDispatcher {
     }
 
     pub fn with_max_concurrent_chains(max_concurrent_chains: Option<usize>) -> Self {
-        let runtime = Arc::new(
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("job chain runtime"),
-        );
-        let handle = runtime.handle().clone();
-        let runtime_for_thread = runtime.clone();
-        std::thread::spawn(move || {
-            runtime_for_thread.block_on(std::future::pending::<()>());
-        });
+        Self::with_handle(shared_job_runtime_handle(), max_concurrent_chains)
+    }
+
+    pub fn with_handle(handle: Handle, max_concurrent_chains: Option<usize>) -> Self {
         let chain_semaphore = max_concurrent_chains.map(|n| Arc::new(Semaphore::new(n)));
         Self {
             handle,
-            _runtime: runtime,
             chain_semaphore,
         }
     }
@@ -284,6 +358,200 @@ mod tests {
         assert!(
             wait_until(Duration::from_secs(2), || second_ran.load(Ordering::SeqCst)),
             "second step should eventually run after first completes"
+        );
+    }
+
+    /// Multiple dispatchers created via default constructors share a single job Tokio runtime.
+    #[test]
+    fn dispatchers_created_via_default_share_single_runtime_handle() {
+        use std::sync::Mutex;
+
+        let weather = JobChainDispatcher::new();
+        let optimization = JobChainDispatcher::with_max_concurrent_chains(Some(2));
+        let regen = JobChainDispatcher::new();
+
+        let ids: Arc<Mutex<Vec<tokio::runtime::Id>>> = Arc::new(Mutex::new(Vec::new()));
+        for dispatcher in [&weather, &optimization, &regen] {
+            let ids_in = Arc::clone(&ids);
+            dispatcher.enqueue_chain(vec![JobStep {
+                name: "record_runtime_id",
+                run: Arc::new(move || {
+                    let ids_in = Arc::clone(&ids_in);
+                    Box::pin(async move {
+                        let id = tokio::runtime::Handle::current().id();
+                        ids_in.lock().expect("lock").push(id);
+                        true
+                    })
+                }),
+            }]);
+        }
+
+        assert!(
+            wait_until(Duration::from_secs(2), || ids.lock().expect("lock").len() == 3),
+            "all 3 dispatchers should execute their step"
+        );
+        let recorded = ids.lock().expect("lock");
+        assert_eq!(
+            recorded[0], recorded[1],
+            "weather and optimization dispatchers must share one job runtime"
+        );
+        assert_eq!(
+            recorded[1], recorded[2],
+            "optimization and regen dispatchers must share one job runtime"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_dispatcher_inside_tokio_runtime_does_not_panic() {
+        let dispatcher = JobChainDispatcher::new();
+        let ran = Arc::new(AtomicBool::new(false));
+        dispatcher.enqueue_chain(vec![flag_step("async_drop_probe", Arc::clone(&ran))]);
+        assert!(
+            wait_until(Duration::from_secs(2), || ran.load(Ordering::SeqCst)),
+            "step should complete"
+        );
+        drop(dispatcher);
+    }
+
+    #[test]
+    fn with_handle_uses_supplied_runtime_handle() {
+        use std::sync::Mutex;
+
+        let dedicated = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("dedicated runtime");
+        let expected_id = dedicated.handle().id();
+        let dispatcher = JobChainDispatcher::with_handle(dedicated.handle().clone(), Some(1));
+
+        let observed: Arc<Mutex<Option<tokio::runtime::Id>>> = Arc::new(Mutex::new(None));
+        let observed_in = Arc::clone(&observed);
+        dispatcher.enqueue_chain(vec![JobStep {
+            name: "check_handle_id",
+            run: Arc::new(move || {
+                let observed_in = Arc::clone(&observed_in);
+                Box::pin(async move {
+                    *observed_in.lock().expect("lock") = Some(tokio::runtime::Handle::current().id());
+                    true
+                })
+            }),
+        }]);
+
+        assert!(
+            wait_until(Duration::from_secs(2), || observed.lock().expect("lock").is_some()),
+            "step must run on supplied handle"
+        );
+        assert_eq!(Some(expected_id), *observed.lock().expect("lock"));
+    }
+
+    #[test]
+    fn blocking_steps_on_two_worker_runtime_do_not_starve_other_dispatcher() {
+        use std::sync::atomic::AtomicUsize;
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("2-worker runtime");
+        let weather = JobChainDispatcher::with_handle(rt.handle().clone(), None);
+        let optimization = JobChainDispatcher::with_handle(rt.handle().clone(), Some(5));
+
+        let started = Arc::new(AtomicUsize::new(0));
+        for _ in 0..2 {
+            let started_in = Arc::clone(&started);
+            weather.enqueue_chain(vec![JobStep::blocking("slow_sync_weather", move || {
+                started_in.fetch_add(1, Ordering::AcqRel);
+                thread::sleep(Duration::from_millis(300));
+                true
+            })]);
+        }
+
+        assert!(
+            wait_until(Duration::from_secs(1), || started.load(Ordering::Acquire) == 2),
+            "both slow weather chains must start"
+        );
+
+        let opt_done = Arc::new(AtomicBool::new(false));
+        let opt_done_in = Arc::clone(&opt_done);
+        let opt_start = Instant::now();
+        optimization.enqueue_chain(vec![JobStep::blocking("fast_opt", move || {
+            opt_done_in.store(true, Ordering::Release);
+            true
+        })]);
+
+        assert!(
+            wait_until(Duration::from_millis(120), || opt_done.load(Ordering::Acquire)),
+            "optimization dispatcher was starved by 2 blocking weather chains (elapsed: {:?})",
+            opt_start.elapsed()
+        );
+    }
+
+    #[test]
+    fn blocking_steps_on_two_worker_runtime_support_five_concurrent_chains() {
+        use std::sync::atomic::AtomicUsize;
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("2-worker runtime");
+        let optimization = JobChainDispatcher::with_handle(rt.handle().clone(), Some(5));
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+
+        for _ in 0..5 {
+            let active_in = Arc::clone(&active);
+            let peak_in = Arc::clone(&peak);
+            let completed_in = Arc::clone(&completed);
+            optimization.enqueue_chain(vec![JobStep::blocking("sync_opt_chain", move || {
+                let now = active_in.fetch_add(1, Ordering::AcqRel) + 1;
+                peak_in.fetch_max(now, Ordering::AcqRel);
+                thread::sleep(Duration::from_millis(150));
+                active_in.fetch_sub(1, Ordering::AcqRel);
+                completed_in.fetch_add(1, Ordering::AcqRel);
+                true
+            })]);
+        }
+
+        assert!(
+            wait_until(Duration::from_secs(2), || completed.load(Ordering::Acquire) == 5),
+            "all 5 chains must finish"
+        );
+        assert_eq!(
+            5,
+            peak.load(Ordering::Acquire),
+            "all 5 blocking chains should run concurrently even on a 2-worker Tokio runtime"
+        );
+    }
+
+    #[test]
+    fn blocking_step_panic_aborts_remaining_steps_safely() {
+        let dispatcher = JobChainDispatcher::new();
+        let second_ran = Arc::new(AtomicBool::new(false));
+        let hold_alive = Arc::new(AtomicBool::new(true));
+        let hold = HoldProbe {
+            alive: Arc::clone(&hold_alive),
+        };
+
+        dispatcher.enqueue_chain_in_span_with_hold(
+            vec![
+                JobStep::blocking("panicking_step", || panic!("intentional test panic")),
+                flag_step("should_not_run", Arc::clone(&second_ran)),
+            ],
+            tracing::Span::current(),
+            hold,
+        );
+
+        assert!(
+            wait_until(Duration::from_secs(2), || !hold_alive.load(Ordering::SeqCst)),
+            "chain must finish and release hold even after a blocking step panic"
+        );
+        assert!(
+            !second_ran.load(Ordering::SeqCst),
+            "subsequent step must not run after panicking step"
         );
     }
 }

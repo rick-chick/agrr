@@ -84,6 +84,22 @@ pub async fn run_bootstrap_step(
     channel: &str,
     slot: &BootstrapSlot,
 ) -> bool {
+    let state = state.clone();
+    let channel = channel.to_string();
+    let slot = slot.clone();
+    crate::jobs::run_blocking_in_span(move || {
+        run_bootstrap_step_sync(&state, plan_id, &channel, &slot)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+pub fn run_bootstrap_step_sync(
+    state: &AppState,
+    plan_id: i64,
+    channel: &str,
+    slot: &BootstrapSlot,
+) -> bool {
     let timer = StepTimer::start(plan_id, "bootstrap");
     let _step_span = crate::telemetry::optimization_step_span(plan_id, "bootstrap").entered();
     let result: Result<BootstrapData, String> = (|| {

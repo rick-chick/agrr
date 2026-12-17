@@ -230,17 +230,11 @@ pub fn enqueue_task_schedule_regen_immediate(state: &AppState, plan_id: i64) {
     let generation = bump_regen_token(state, plan_id);
     let state = state.clone();
     let dispatcher = state.task_schedule_regen_dispatcher.clone();
-    dispatcher.enqueue_chain(vec![JobStep {
-        name: "task_schedule_regen",
-        run: Arc::new(move || {
-            let state = state.clone();
-            Box::pin(async move {
-                let _ = run_task_schedule_regen_if_current(&state, plan_id, generation);
-                clear_regen_token_if_current(&state, plan_id, generation);
-                true
-            })
-        }),
-    }]);
+    dispatcher.enqueue_chain(vec![JobStep::blocking("task_schedule_regen", move || {
+        let _ = run_task_schedule_regen_if_current(&state, plan_id, generation);
+        clear_regen_token_if_current(&state, plan_id, generation);
+        true
+    })]);
 }
 
 pub fn enqueue_task_schedule_regen_debounced(state: &AppState, plan_id: i64) {
@@ -251,18 +245,15 @@ pub fn enqueue_task_schedule_regen_debounced(state: &AppState, plan_id: i64) {
     let debounce = state.task_schedule_regen_debounce;
     let state_clone = state.clone();
     let dispatcher = state.task_schedule_regen_dispatcher.clone();
-    dispatcher.enqueue_chain(vec![JobStep {
-        name: "task_schedule_regen_debounce",
-        run: Arc::new(move || {
-            let state = state_clone.clone();
-            Box::pin(async move {
-                tokio::time::sleep(debounce).await;
-                let _ = run_task_schedule_regen_if_current(&state, plan_id, generation);
-                clear_regen_token_if_current(&state, plan_id, generation);
-                true
-            })
-        }),
-    }]);
+    dispatcher.enqueue_chain(vec![JobStep::blocking_after_delay(
+        "task_schedule_regen_debounce",
+        debounce,
+        move || {
+            let _ = run_task_schedule_regen_if_current(&state_clone, plan_id, generation);
+            clear_regen_token_if_current(&state_clone, plan_id, generation);
+            true
+        },
+    )]);
 }
 
 #[cfg(test)]
