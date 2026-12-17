@@ -45,12 +45,16 @@
       send_page_view: false
     });
 
+    var lastSentPagePath = null;
     function agrrResearchTrackPageView() {
       if (typeof gtag !== "function") return;
+      var pagePath = window.location.pathname + window.location.search;
+      if (pagePath === lastSentPagePath) return;
       gtag("event", "page_view", {
-        page_path: window.location.pathname + window.location.search,
+        page_path: pagePath,
         anonymize_ip: true
       });
+      lastSentPagePath = pagePath;
     }
     document.addEventListener("DOMContentLoaded", function () {
       agrrResearchTrackPageView();

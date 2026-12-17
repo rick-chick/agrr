@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { describe, it } from 'node:test';
 
 import {
@@ -20,6 +21,132 @@ const SAMPLE_HTML = join(REPO_ROOT, 'public/research/404.html');
 
 function readRubySource() {
   return readFileSync(RUBY_SCRIPT, 'utf8');
+}
+
+function extractGaScriptFromHtml(htmlPath) {
+  const html = readFileSync(htmlPath, 'utf8');
+  const gaBlock =
+    html.match(/<!-- agrr-research-ga:start -->[\s\S]*?<!-- agrr-research-ga:end -->/)?.[0] ?? '';
+  assert.ok(gaBlock.length > 0, `${htmlPath} must contain agrr-research-ga block`);
+  const scriptBody = gaBlock.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(scriptBody, 'GA block must contain inline script body');
+  return scriptBody;
+}
+
+function pageViewEntries(dataLayer) {
+  return dataLayer.filter((entry) => {
+    const args = Array.from(entry);
+    return args[0] === 'event' && args[1] === 'page_view';
+  });
+}
+
+/** Run shipped GA IIFE with a minimal browser-like fake (manual setTimeout flush). */
+function runGaSnippetInFakeBrowser(scriptSource, locationInit) {
+  const timeoutQueue = [];
+  const dclListeners = [];
+  const popstateListeners = [];
+
+  const location = {
+    hostname: locationInit.hostname,
+    pathname: locationInit.pathname,
+    search: locationInit.search ?? '',
+    hash: locationInit.hash ?? '',
+  };
+
+  const dataLayer = [];
+  const head = { appendChild() {} };
+  const document = {
+    head,
+    createElement(tag) {
+      return { tagName: String(tag).toUpperCase(), async: false, src: '' };
+    },
+    addEventListener(type, fn) {
+      if (type === 'DOMContentLoaded') dclListeners.push(fn);
+    },
+  };
+
+  const baseOrigin = () => `https://${location.hostname}`;
+
+  function applyUrlToLocation(urlObj) {
+    location.pathname = urlObj.pathname;
+    location.search = urlObj.search;
+    location.hash = urlObj.hash;
+  }
+
+  function resolveHistoryUrl(url) {
+    const base = `${baseOrigin()}${location.pathname}${location.search}${location.hash}`;
+    if (url === '' || url === null || url === undefined) {
+      return new URL(base);
+    }
+    return new URL(url, base);
+  }
+
+  const history = {
+    pushState(_state, _title, url) {
+      applyUrlToLocation(resolveHistoryUrl(url));
+    },
+    replaceState(_state, _title, url) {
+      applyUrlToLocation(resolveHistoryUrl(url));
+    },
+  };
+
+  const window = {
+    location,
+    dataLayer,
+    history,
+    addEventListener(type, fn) {
+      if (type === 'popstate') popstateListeners.push(fn);
+    },
+  };
+
+  const sandbox = {
+    window,
+    document,
+    history,
+    dataLayer,
+    setTimeout(fn, _ms) {
+      timeoutQueue.push(fn);
+      return timeoutQueue.length;
+    },
+    Date,
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(scriptSource, sandbox);
+
+  function flushTimeouts() {
+    const pending = timeoutQueue.splice(0);
+    for (const fn of pending) fn();
+  }
+
+  return {
+    dataLayer,
+    fireDOMContentLoaded() {
+      for (const fn of dclListeners) fn();
+    },
+    flushTimeouts,
+    pushState(state, title, url) {
+      history.pushState(state, title, url);
+      flushTimeouts();
+    },
+    replaceState(state, title, url) {
+      history.replaceState(state, title, url);
+      flushTimeouts();
+    },
+    firePopstate() {
+      for (const fn of popstateListeners) fn();
+      flushTimeouts();
+    },
+    setLocation(partial) {
+      Object.assign(location, partial);
+    },
+    pageViewCount() {
+      return pageViewEntries(dataLayer).length;
+    },
+    pageViewPaths() {
+      return pageViewEntries(dataLayer).map((entry) => Array.from(entry)[2]?.page_path);
+    },
+  };
 }
 
 describe('verifyResearchGaSnippetInContent', () => {
@@ -105,5 +232,59 @@ describe('public/research/404.html GA snippet', () => {
   it('has hostname guard and no static gtag.js script tag', () => {
     const html = readFileSync(SAMPLE_HTML, 'utf8');
     assert.deepEqual(verifyResearchGaSnippetInContent(html), []);
+  });
+});
+
+describe('public/research/404.html GA snippet runtime (path-only dedup)', () => {
+  const scriptSource = () => extractGaScriptFromHtml(SAMPLE_HTML);
+
+  it('does not emit page_view on localhost (hostname guard, not dedup)', () => {
+    const harness = runGaSnippetInFakeBrowser(scriptSource(), {
+      hostname: 'localhost',
+      pathname: '/research/research_reports/a.html',
+    });
+    harness.fireDOMContentLoaded();
+    harness.replaceState({}, '', '/research/research_reports/a.html');
+    harness.pushState({}, '', '/research/research_reports/a.html');
+    assert.equal(harness.pageViewCount(), 0, 'localhost must not send page_view');
+  });
+
+  it('dedupes same path+search on DCL, replaceState, and pushState; fires on navigation, hash skip, return, query change', () => {
+    const harness = runGaSnippetInFakeBrowser(scriptSource(), {
+      hostname: 'agrr.net',
+      pathname: '/research/research_reports/a.html',
+    });
+
+    harness.fireDOMContentLoaded();
+    assert.equal(harness.pageViewCount(), 1, 'DCL initial page_view');
+    assert.equal(harness.pageViewPaths()[0], '/research/research_reports/a.html');
+
+    harness.replaceState({}, '', '/research/research_reports/a.html');
+    harness.pushState({}, '', '/research/research_reports/a.html');
+    assert.equal(
+      harness.pageViewCount(),
+      1,
+      'same path via replaceState and pushState must not duplicate',
+    );
+
+    harness.pushState({}, '', '/research/research_reports/b.html');
+    assert.equal(harness.pageViewCount(), 2, 'new path must fire second page_view');
+    assert.equal(harness.pageViewPaths()[1], '/research/research_reports/b.html');
+
+    harness.pushState({}, '', '/research/research_reports/b.html#section');
+    assert.equal(harness.pageViewCount(), 2, 'hash-only change must not fire');
+
+    harness.setLocation({
+      pathname: '/research/research_reports/a.html',
+      search: '',
+      hash: '',
+    });
+    harness.firePopstate();
+    assert.equal(harness.pageViewCount(), 3, 'return to a.html via popstate must fire');
+    assert.equal(harness.pageViewPaths()[2], '/research/research_reports/a.html');
+
+    harness.pushState({}, '', '/research/research_reports/a.html?v=1');
+    assert.equal(harness.pageViewCount(), 4, 'query change must fire fourth page_view');
+    assert.equal(harness.pageViewPaths()[3], '/research/research_reports/a.html?v=1');
   });
 });
