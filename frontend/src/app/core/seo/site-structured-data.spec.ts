@@ -6,7 +6,7 @@ import {
 } from './site-structured-data';
 
 describe('buildSiteStructuredDataGraph', () => {
-  it('includes Organization with email and sameAs', () => {
+  it('includes Organization with sameAs and no public email', () => {
     const graph = buildSiteStructuredDataGraph({
       baseUrl: 'https://agrr.net',
       siteTitle: 'AGRR（Agriculture Resource and Rotation planner）- 農業計画支援システム',
@@ -18,9 +18,9 @@ describe('buildSiteStructuredDataGraph', () => {
       '@id': 'https://agrr.net/#organization',
       name: 'AGRR',
       url: 'https://agrr.net/',
-      email: 'support@agrr.net',
       sameAs: ['https://github.com/rick-chick/agrr']
     });
+    expect(organization).not.toHaveProperty('email');
   });
 
   it('links WebSite.publisher to Organization and unifies brand names', () => {
