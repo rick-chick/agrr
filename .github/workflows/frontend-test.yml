@@ -220,6 +220,7 @@ jobs:
         run: |
           node --test .cursor/skills/deploy-frontend/scripts/gcp-frontend-deploy-shell-mirror-lib.test.mjs
           node --test .cursor/skills/deploy-frontend/scripts/gcp-frontend-deploy-head-inject-contract-lib.test.mjs
+          node --test .cursor/skills/deploy-frontend/scripts/gcp-frontend-deploy-env-file-optional-lib.test.mjs
           node --test .cursor/skills/deploy-frontend/scripts/verify-seo-routing-lib.test.mjs
 
       - name: gcp-frontend-deploy shell paths contract unit tests
