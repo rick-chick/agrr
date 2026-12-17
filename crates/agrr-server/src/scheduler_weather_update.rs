@@ -1,9 +1,9 @@
 //! Scheduler weather update (`POST /api/v1/internal/jobs/trigger_weather_update`).
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::adapters::SystemClock;
-use crate::farm_weather_fetch::run_farm_weather_fetch_block;
+use crate::farm_weather_fetch::run_farm_weather_fetch_block_sync;
 use crate::jobs::JobStep;
 use crate::state::AppState;
 use agrr_adapters_sqlite::SchedulerWeatherFarmListSqliteGateway;
@@ -80,27 +80,21 @@ impl SchedulerWeatherFetchSchedulePort for SchedulerWeatherFetchScheduleAdapter 
             let longitude = fetch.longitude;
             let start_date = fetch.start_date;
             let end_date = fetch.end_date;
-            steps.push(JobStep {
-                name: "scheduler_fetch_weather_data",
-                run: Arc::new(move || {
-                    let state = state.clone();
-                    Box::pin(async move {
-                        if delay_secs > 0 {
-                            tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-                        }
-                        run_farm_weather_fetch_block(
-                            &state,
-                            farm_id,
-                            latitude,
-                            longitude,
-                            start_date,
-                            end_date,
-                        )
-                        .await;
-                        true
-                    })
-                }),
-            });
+            steps.push(JobStep::blocking_after_delay(
+                "scheduler_fetch_weather_data",
+                Duration::from_secs(delay_secs),
+                move || {
+                    run_farm_weather_fetch_block_sync(
+                        &state,
+                        farm_id,
+                        latitude,
+                        longitude,
+                        start_date,
+                        end_date,
+                    );
+                    true
+                },
+            ));
         }
         self.state.weather_fetch_job_dispatcher.enqueue_chain(steps);
     }

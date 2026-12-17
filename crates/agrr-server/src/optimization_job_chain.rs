@@ -14,10 +14,11 @@ use crate::jobs::JobStep;
 use crate::optimization_chain_phase::run_guarded_optimization_step;
 use agrr_domain::cultivation_plan::policies::optimization_chain_orchestration_progress_policy::OptimizationChainOrchestrationStep;
 use crate::optimization_chain_run::{
-    new_bootstrap_slot, plan_exists_in_db, run_bootstrap_step, run_fetch_weather_step,
+    new_bootstrap_slot, plan_exists_in_db, run_bootstrap_step_sync, run_fetch_weather_step,
     run_optimization_step, run_plan_finalize_step, run_weather_prediction_step, BootstrapData,
 };
 use crate::state::AppState;
+#[cfg(test)]
 use std::sync::Arc;
 use tracing::{error, info};
 
@@ -51,155 +52,111 @@ pub fn enqueue_private_plan_optimization_chain(plan_id: i64, channel: &str, stat
         let state = state_clone.clone();
         let channel = channel.clone();
         let slot = bootstrap_slot.clone();
-        steps.push(JobStep {
-            name: "bootstrap",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                let slot = slot.clone();
-                Box::pin(async move { run_bootstrap_step(&state, plan_id, &channel, &slot).await })
-            }),
-        });
+        steps.push(JobStep::blocking("bootstrap", move || {
+            run_bootstrap_step_sync(&state, plan_id, &channel, &slot)
+        }));
     }
 
     {
         let state = state_clone.clone();
         let channel = channel.clone();
         let slot = bootstrap_slot.clone();
-        steps.push(JobStep {
-            name: "fetch_weather_data",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                let slot = slot.clone();
-                Box::pin(async move {
-                    let Some(BootstrapData {
-                        ctx,
-                        start_date,
-                        end_date,
-                    }) = bootstrap_data(&slot)
-                    else {
-                        return false;
-                    };
-                    run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "fetch_weather_data",
-                        Some("fetching_weather"),
-                        None,
-                        || run_fetch_weather_step(&state, plan_id, &channel, &ctx, start_date, end_date),
-                    )
-                })
-            }),
-        });
+        steps.push(JobStep::blocking("fetch_weather_data", move || {
+            let Some(BootstrapData {
+                ctx,
+                start_date,
+                end_date,
+            }) = bootstrap_data(&slot)
+            else {
+                return false;
+            };
+            run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "fetch_weather_data",
+                Some("fetching_weather"),
+                None,
+                || run_fetch_weather_step(&state, plan_id, &channel, &ctx, start_date, end_date),
+            )
+        }));
     }
 
     {
         let state = state_clone.clone();
         let channel = channel.clone();
         let slot = bootstrap_slot.clone();
-        steps.push(JobStep {
-            name: "weather_prediction",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                let slot = slot.clone();
-                Box::pin(async move {
-                    let Some(BootstrapData { end_date, .. }) = bootstrap_data(&slot) else {
-                        return false;
-                    };
-                    run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "weather_prediction",
-                        Some("predicting_weather"),
-                        None,
-                        || run_weather_prediction_step(&state, plan_id, &channel, end_date),
-                    )
-                })
-            }),
-        });
+        steps.push(JobStep::blocking("weather_prediction", move || {
+            let Some(BootstrapData { end_date, .. }) = bootstrap_data(&slot) else {
+                return false;
+            };
+            run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "weather_prediction",
+                Some("predicting_weather"),
+                None,
+                || run_weather_prediction_step(&state, plan_id, &channel, end_date),
+            )
+        }));
     }
 
     {
         let state = state_clone.clone();
         let channel = channel.clone();
-        steps.push(JobStep {
-            name: "optimization",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                Box::pin(async move {
-                    run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "optimization",
-                        Some("optimizing"),
-                        Some(OptimizationChainOrchestrationStep::Optimization),
-                        || run_optimization_step(&state, plan_id, &channel),
-                    )
-                })
-            }),
-        });
+        steps.push(JobStep::blocking("optimization", move || {
+            run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "optimization",
+                Some("optimizing"),
+                Some(OptimizationChainOrchestrationStep::Optimization),
+                || run_optimization_step(&state, plan_id, &channel),
+            )
+        }));
     }
 
     {
         let state = state_clone.clone();
         let channel = channel.clone();
-        steps.push(JobStep {
-            name: "task_schedule_generation",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                Box::pin(async move {
-                    run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "task_schedule_generation",
-                        None,
-                        Some(OptimizationChainOrchestrationStep::TaskScheduleGeneration),
-                        || {
-                            crate::task_schedule_generation::run_task_schedule_generation_step(
-                                &state, plan_id, &channel,
-                            )
-                        },
+        steps.push(JobStep::blocking("task_schedule_generation", move || {
+            run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "task_schedule_generation",
+                None,
+                Some(OptimizationChainOrchestrationStep::TaskScheduleGeneration),
+                || {
+                    crate::task_schedule_generation::run_task_schedule_generation_step(
+                        &state, plan_id, &channel,
                     )
-                })
-            }),
-        });
+                },
+            )
+        }));
     }
 
     {
         let hub = hub.clone();
         let channel = channel.clone();
         let state = state_clone.clone();
-        steps.push(JobStep {
-            name: "plan_finalize",
-            run: Arc::new(move || {
-                let hub = hub.clone();
-                let channel = channel.clone();
-                let state = state.clone();
-                Box::pin(async move {
-                    let ok = run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "plan_finalize",
-                        None,
-                        Some(OptimizationChainOrchestrationStep::PlanFinalize),
-                        || run_plan_finalize_step(&state, plan_id, &channel, &hub),
-                    );
-                    if ok {
-                        info!(plan_id, "optimization chain finalized");
-                    }
-                    ok
-                })
-            }),
-        });
+        steps.push(JobStep::blocking("plan_finalize", move || {
+            let ok = run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "plan_finalize",
+                None,
+                Some(OptimizationChainOrchestrationStep::PlanFinalize),
+                || run_plan_finalize_step(&state, plan_id, &channel, &hub),
+            );
+            if ok {
+                info!(plan_id, "optimization chain finalized");
+            }
+            ok
+        }));
     }
 
     info!(plan_id, steps = steps.len(), "optimization chain enqueued");
@@ -239,76 +196,54 @@ pub fn enqueue_private_plan_weather_prep_chain(
         let state = state_clone.clone();
         let channel = channel.clone();
         let slot = bootstrap_slot.clone();
-        steps.push(JobStep {
-            name: "bootstrap",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                let slot = slot.clone();
-                Box::pin(async move { run_bootstrap_step(&state, plan_id, &channel, &slot).await })
-            }),
-        });
+        steps.push(JobStep::blocking("bootstrap", move || {
+            run_bootstrap_step_sync(&state, plan_id, &channel, &slot)
+        }));
     }
 
     {
         let state = state_clone.clone();
         let channel = channel.clone();
         let slot = bootstrap_slot.clone();
-        steps.push(JobStep {
-            name: "fetch_weather_data",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                let slot = slot.clone();
-                Box::pin(async move {
-                    let Some(BootstrapData {
-                        ctx,
-                        start_date,
-                        end_date,
-                    }) = bootstrap_data(&slot)
-                    else {
-                        return false;
-                    };
-                    run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "fetch_weather_data",
-                        Some("fetching_weather"),
-                        None,
-                        || run_fetch_weather_step(&state, plan_id, &channel, &ctx, start_date, end_date),
-                    )
-                })
-            }),
-        });
+        steps.push(JobStep::blocking("fetch_weather_data", move || {
+            let Some(BootstrapData {
+                ctx,
+                start_date,
+                end_date,
+            }) = bootstrap_data(&slot)
+            else {
+                return false;
+            };
+            run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "fetch_weather_data",
+                Some("fetching_weather"),
+                None,
+                || run_fetch_weather_step(&state, plan_id, &channel, &ctx, start_date, end_date),
+            )
+        }));
     }
 
     {
         let state = state_clone.clone();
         let channel = channel.clone();
         let slot = bootstrap_slot.clone();
-        steps.push(JobStep {
-            name: "weather_prediction",
-            run: Arc::new(move || {
-                let state = state.clone();
-                let channel = channel.clone();
-                let slot = slot.clone();
-                Box::pin(async move {
-                    let Some(BootstrapData { end_date, .. }) = bootstrap_data(&slot) else {
-                        return false;
-                    };
-                    run_guarded_optimization_step(
-                        &state,
-                        plan_id,
-                        &channel,
-                        "weather_prediction",
-                        Some("predicting_weather"),
-                        None,
-                        || run_weather_prediction_step(&state, plan_id, &channel, end_date),
-                    )
-                })
-            }),
-        });
+        steps.push(JobStep::blocking("weather_prediction", move || {
+            let Some(BootstrapData { end_date, .. }) = bootstrap_data(&slot) else {
+                return false;
+            };
+            run_guarded_optimization_step(
+                &state,
+                plan_id,
+                &channel,
+                "weather_prediction",
+                Some("predicting_weather"),
+                None,
+                || run_weather_prediction_step(&state, plan_id, &channel, end_date),
+            )
+        }));
     }
 
     info!(plan_id, steps = steps.len(), "weather prep chain enqueued");
