@@ -45,6 +45,84 @@ pub fn routes() -> Router<AppState> {
 type PlanStreams = Arc<RwLock<HashMap<i64, broadcast::Sender<String>>>>;
 type FarmStreams = Arc<RwLock<HashMap<i64, broadcast::Sender<String>>>>;
 
+struct PlanStreamSubscription {
+    plan_id: i64,
+    receiver: Option<broadcast::Receiver<String>>,
+    streams: PlanStreams,
+}
+
+impl PlanStreamSubscription {
+    fn new(plan_id: i64, receiver: broadcast::Receiver<String>, streams: PlanStreams) -> Self {
+        Self {
+            plan_id,
+            receiver: Some(receiver),
+            streams,
+        }
+    }
+
+    fn receiver_mut(&mut self) -> &mut broadcast::Receiver<String> {
+        self.receiver.as_mut().expect("plan stream receiver")
+    }
+}
+
+impl Drop for PlanStreamSubscription {
+    fn drop(&mut self) {
+        self.receiver.take();
+        remove_idle_stream(&self.streams, self.plan_id);
+    }
+}
+
+struct FarmStreamSubscription {
+    farm_id: i64,
+    receiver: Option<broadcast::Receiver<String>>,
+    streams: FarmStreams,
+}
+
+impl FarmStreamSubscription {
+    fn new(farm_id: i64, receiver: broadcast::Receiver<String>, streams: FarmStreams) -> Self {
+        Self {
+            farm_id,
+            receiver: Some(receiver),
+            streams,
+        }
+    }
+
+    fn receiver_mut(&mut self) -> &mut broadcast::Receiver<String> {
+        self.receiver.as_mut().expect("farm stream receiver")
+    }
+}
+
+impl Drop for FarmStreamSubscription {
+    fn drop(&mut self) {
+        self.receiver.take();
+        remove_idle_stream(&self.streams, self.farm_id);
+    }
+}
+
+fn remove_idle_stream(streams: &Arc<RwLock<HashMap<i64, broadcast::Sender<String>>>>, id: i64) {
+    if let Ok(mut guard) = streams.try_write() {
+        if guard
+            .get(&id)
+            .is_some_and(|sender| sender.receiver_count() == 0)
+        {
+            guard.remove(&id);
+        }
+        return;
+    }
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let streams = streams.clone();
+        handle.spawn(async move {
+            let mut guard = streams.write().await;
+            if guard
+                .get(&id)
+                .is_some_and(|sender| sender.receiver_count() == 0)
+            {
+                guard.remove(&id);
+            }
+        });
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct CableHub {
     plan_streams: PlanStreams,
@@ -54,11 +132,22 @@ pub struct CableHub {
 impl CableHub {
     pub async fn subscribe_plan(&self, plan_id: i64) -> broadcast::Receiver<String> {
         let mut guard = self.plan_streams.write().await;
+        guard.retain(|_, sender| sender.receiver_count() > 0);
         let sender = guard.entry(plan_id).or_insert_with(|| {
             let (tx, _) = broadcast::channel(64);
             tx
         });
         sender.subscribe()
+    }
+
+    #[cfg(test)]
+    async fn test_plan_stream_count(&self) -> usize {
+        self.plan_streams.read().await.len()
+    }
+
+    #[cfg(test)]
+    async fn test_farm_stream_count(&self) -> usize {
+        self.farm_streams.read().await.len()
     }
 
     pub fn broadcast_plan(&self, plan_id: i64, message: Value) {
@@ -77,6 +166,7 @@ impl CableHub {
 
     pub async fn subscribe_farm(&self, farm_id: i64) -> broadcast::Receiver<String> {
         let mut guard = self.farm_streams.write().await;
+        guard.retain(|_, sender| sender.receiver_count() > 0);
         let sender = guard.entry(farm_id).or_insert_with(|| {
             let (tx, _) = broadcast::channel(64);
             tx
@@ -371,11 +461,11 @@ async fn recv_broadcast_payload(rx: &mut broadcast::Receiver<String>) -> Option<
 
 async fn relay_subscription(
     identifier: String,
-    mut rx: broadcast::Receiver<String>,
+    rx: &mut broadcast::Receiver<String>,
     out_tx: mpsc::UnboundedSender<Message>,
 ) {
     loop {
-        match recv_broadcast_payload(&mut rx).await {
+        match recv_broadcast_payload(rx).await {
             Some(body) => {
                 let message = json!({
                     "identifier": identifier,
@@ -393,12 +483,56 @@ async fn relay_subscription(
     }
 }
 
-fn spawn_subscription_relay(
+fn plan_subscription_relay_future(
     identifier: String,
+    plan_id: i64,
     rx: broadcast::Receiver<String>,
+    streams: PlanStreams,
+    out_tx: mpsc::UnboundedSender<Message>,
+) -> impl std::future::Future<Output = ()> + Send {
+    let subscription = PlanStreamSubscription::new(plan_id, rx, streams);
+    async move {
+        let mut subscription = subscription;
+        relay_subscription(identifier, subscription.receiver_mut(), out_tx).await;
+    }
+}
+
+fn farm_subscription_relay_future(
+    identifier: String,
+    farm_id: i64,
+    rx: broadcast::Receiver<String>,
+    streams: FarmStreams,
+    out_tx: mpsc::UnboundedSender<Message>,
+) -> impl std::future::Future<Output = ()> + Send {
+    let subscription = FarmStreamSubscription::new(farm_id, rx, streams);
+    async move {
+        let mut subscription = subscription;
+        relay_subscription(identifier, subscription.receiver_mut(), out_tx).await;
+    }
+}
+
+fn spawn_plan_subscription_relay(
+    identifier: String,
+    plan_id: i64,
+    rx: broadcast::Receiver<String>,
+    streams: PlanStreams,
     out_tx: mpsc::UnboundedSender<Message>,
 ) -> JoinHandle<()> {
-    tokio::spawn(relay_subscription(identifier, rx, out_tx))
+    tokio::spawn(plan_subscription_relay_future(
+        identifier, plan_id, rx, streams, out_tx,
+    ))
+}
+
+fn spawn_farm_subscription_relay(
+    identifier: String,
+    farm_id: i64,
+    rx: broadcast::Receiver<String>,
+    streams: FarmStreams,
+    out_tx: mpsc::UnboundedSender<Message>,
+) -> JoinHandle<()> {
+    tokio::spawn(farm_subscription_relay_future(
+        identifier, farm_id, rx, streams, out_tx,
+    ))
 }
 
 fn stop_subscription(relay_handles: &mut HashMap<String, JoinHandle<()>>, identifier: &str) {
@@ -499,7 +633,13 @@ async fn handle_subscribe(
         let rx = hub.subscribe_farm(farm_id).await;
         relay_handles.insert(
             identifier.to_string(),
-            spawn_subscription_relay(identifier.to_string(), rx, out_tx.clone()),
+            spawn_farm_subscription_relay(
+                identifier.to_string(),
+                farm_id,
+                rx,
+                hub.farm_streams.clone(),
+                out_tx.clone(),
+            ),
         );
         return true;
     }
@@ -538,7 +678,13 @@ async fn handle_subscribe(
     let rx = hub.subscribe_plan(plan_id).await;
     relay_handles.insert(
         identifier.to_string(),
-        spawn_subscription_relay(identifier.to_string(), rx, out_tx.clone()),
+        spawn_plan_subscription_relay(
+            identifier.to_string(),
+            plan_id,
+            rx,
+            hub.plan_streams.clone(),
+            out_tx.clone(),
+        ),
     );
     true
 }
@@ -879,6 +1025,93 @@ mod cable_snapshot_tests {
         let mut rx = tx.subscribe();
         drop(tx);
         assert_eq!(None, recv_broadcast_payload(&mut rx).await);
+    }
+
+    #[tokio::test]
+    async fn plan_stream_removed_when_subscription_guard_dropped() {
+        let hub = CableHub::default();
+        let rx = hub.subscribe_plan(10).await;
+        let guard = PlanStreamSubscription::new(10, rx, hub.plan_streams.clone());
+        drop(guard);
+        assert_eq!(hub.test_plan_stream_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn plan_relay_future_drop_cleans_stream_map() {
+        let hub = CableHub::default();
+        let rx = hub.subscribe_plan(15).await;
+        assert_eq!(hub.test_plan_stream_count().await, 1);
+        let (out_tx, _out_rx) = mpsc::unbounded_channel();
+        let future = plan_subscription_relay_future(
+            "id".into(),
+            15,
+            rx,
+            hub.plan_streams.clone(),
+            out_tx,
+        );
+        drop(future);
+        assert_eq!(hub.test_plan_stream_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn farm_relay_future_drop_cleans_stream_map() {
+        let hub = CableHub::default();
+        let rx = hub.subscribe_farm(22).await;
+        assert_eq!(hub.test_farm_stream_count().await, 1);
+        let (out_tx, _out_rx) = mpsc::unbounded_channel();
+        let future = farm_subscription_relay_future(
+            "id".into(),
+            22,
+            rx,
+            hub.farm_streams.clone(),
+            out_tx,
+        );
+        drop(future);
+        assert_eq!(hub.test_farm_stream_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn plan_stream_kept_while_receiver_alive() {
+        let hub = CableHub::default();
+        let rx1 = hub.subscribe_plan(11).await;
+        let rx2 = hub.subscribe_plan(11).await;
+        let guard = PlanStreamSubscription::new(11, rx1, hub.plan_streams.clone());
+        drop(guard);
+        let _keep = rx2;
+        assert_eq!(hub.test_plan_stream_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn orphan_plan_stream_swept_on_next_subscribe() {
+        let hub = CableHub::default();
+        let rx = hub.subscribe_plan(12).await;
+        drop(rx);
+        assert_eq!(hub.test_plan_stream_count().await, 1);
+        let _other = hub.subscribe_plan(99).await;
+        assert_eq!(hub.test_plan_stream_count().await, 1);
+        let guard = hub.plan_streams.read().await;
+        assert!(guard.contains_key(&99));
+        assert!(!guard.contains_key(&12));
+    }
+
+    #[tokio::test]
+    async fn farm_stream_removed_when_subscription_guard_dropped() {
+        let hub = CableHub::default();
+        let rx = hub.subscribe_farm(20).await;
+        let guard = FarmStreamSubscription::new(20, rx, hub.farm_streams.clone());
+        drop(guard);
+        assert_eq!(hub.test_farm_stream_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn farm_stream_kept_while_receiver_alive() {
+        let hub = CableHub::default();
+        let rx1 = hub.subscribe_farm(21).await;
+        let rx2 = hub.subscribe_farm(21).await;
+        let guard = FarmStreamSubscription::new(21, rx1, hub.farm_streams.clone());
+        drop(guard);
+        let _keep = rx2;
+        assert_eq!(hub.test_farm_stream_count().await, 1);
     }
 }
 

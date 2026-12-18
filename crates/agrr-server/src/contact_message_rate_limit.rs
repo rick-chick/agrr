@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_LIMIT_CONFIG: &str = "10/min";
 const DEFAULT_PERIOD_SECS: u64 = 60;
+const SWEEP_AT_BUCKET_COUNT: usize = 1024;
+const MAX_BUCKET_ENTRIES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactMessageRateLimitConfig {
@@ -82,11 +84,31 @@ impl ContactMessageRateLimiter {
         if self.config.limit == 0 {
             return RateLimitTrackResult::Ok;
         }
+        self.track_at(
+            ip,
+            Instant::now(),
+            SWEEP_AT_BUCKET_COUNT,
+            MAX_BUCKET_ENTRIES,
+        )
+    }
 
+    fn track_at(
+        &self,
+        ip: &str,
+        now: Instant,
+        sweep_at: usize,
+        max_entries: usize,
+    ) -> RateLimitTrackResult {
         let key = format!("contact_message_rate:{}", ip);
-        let now = Instant::now();
         let window = Duration::from_secs(self.config.period_secs);
         let mut buckets = self.buckets.lock().expect("contact rate limit mutex");
+        if buckets.len() >= sweep_at {
+            buckets.retain(|_, entry| now.duration_since(entry.window_start) < window);
+        }
+        let known = buckets.contains_key(&key);
+        if !known && buckets.len() >= max_entries {
+            return RateLimitTrackResult::RateLimited;
+        }
         let entry = buckets.entry(key).or_insert(WindowEntry {
             window_start: now,
             count: 0,
@@ -101,6 +123,11 @@ impl ContactMessageRateLimiter {
         } else {
             RateLimitTrackResult::Ok
         }
+    }
+
+    #[cfg(test)]
+    fn test_bucket_count(&self) -> usize {
+        self.buckets.lock().expect("contact rate limit mutex").len()
     }
 }
 
@@ -206,5 +233,73 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(limiter.track_ip("203.0.113.9"), RateLimitTrackResult::Ok);
         }
+    }
+
+    #[test]
+    fn track_at_removes_expired_ips_on_sweep() {
+        let limiter = ContactMessageRateLimiter::new(ContactMessageRateLimitConfig {
+            limit: 10,
+            period_secs: 60,
+        });
+        let t0 = Instant::now();
+        assert_eq!(
+            limiter.track_at("203.0.113.1", t0, 1, 100),
+            RateLimitTrackResult::Ok
+        );
+        assert_eq!(limiter.test_bucket_count(), 1);
+        let t1 = t0 + Duration::from_secs(61);
+        assert_eq!(
+            limiter.track_at("203.0.113.2", t1, 1, 100),
+            RateLimitTrackResult::Ok
+        );
+        assert_eq!(
+            limiter.test_bucket_count(),
+            1,
+            "expired IP bucket should be swept when len >= sweep_at"
+        );
+    }
+
+    #[test]
+    fn track_at_rejects_unknown_ip_when_at_capacity() {
+        let limiter = ContactMessageRateLimiter::new(ContactMessageRateLimitConfig {
+            limit: 10,
+            period_secs: 60,
+        });
+        let now = Instant::now();
+        assert_eq!(
+            limiter.track_at("203.0.113.1", now, 1024, 2),
+            RateLimitTrackResult::Ok
+        );
+        assert_eq!(
+            limiter.track_at("203.0.113.2", now, 1024, 2),
+            RateLimitTrackResult::Ok
+        );
+        assert_eq!(
+            limiter.track_at("203.0.113.3", now, 1024, 2),
+            RateLimitTrackResult::RateLimited
+        );
+        assert_eq!(limiter.test_bucket_count(), 2);
+    }
+
+    #[test]
+    fn track_at_continues_counting_known_ip_at_capacity() {
+        let limiter = ContactMessageRateLimiter::new(ContactMessageRateLimitConfig {
+            limit: 2,
+            period_secs: 60,
+        });
+        let now = Instant::now();
+        assert_eq!(
+            limiter.track_at("203.0.113.1", now, 1024, 1),
+            RateLimitTrackResult::Ok
+        );
+        assert_eq!(
+            limiter.track_at("203.0.113.1", now, 1024, 1),
+            RateLimitTrackResult::Ok,
+            "known IP should still advance count at max_entries capacity"
+        );
+        assert_eq!(
+            limiter.track_at("203.0.113.1", now, 1024, 1),
+            RateLimitTrackResult::RateLimited
+        );
     }
 }

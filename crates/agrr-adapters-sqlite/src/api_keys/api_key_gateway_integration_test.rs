@@ -3,6 +3,7 @@
 use super::api_key_storage::{hash_api_key, api_key_prefix};
 use super::UserApiKeyRotationSqliteGateway;
 use crate::pool::SqlitePool;
+use crate::shared::api_key_principal_gateway::API_KEY_HASH_LOOKUP_SQL;
 use crate::shared::ApiKeyPrincipalSqliteGateway;
 use agrr_domain::api_keys::gateways::UserApiKeyRotationGateway;
 use agrr_domain::shared::gateways::ApiKeyPrincipalGateway;
@@ -39,6 +40,10 @@ fn api_key_test_pool() -> SqlitePool {
         conn.execute(
             "INSERT INTO users (id, email, name, admin, is_anonymous) VALUES (1, 'u@example.com', 'User', 0, 0)",
             [],
+        )?;
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX \"index_users_on_api_key_hash\" ON users (api_key_hash) \
+             WHERE api_key_hash IS NOT NULL;",
         )?;
         Ok(())
     })
@@ -130,4 +135,57 @@ fn lazy_rehash_migrates_legacy_plaintext_key() {
 
     assert!(plaintext.is_none() || plaintext.as_deref() == Some(""));
     assert_eq!(stored_hash.as_deref(), Some(hash_api_key(legacy_key).as_str()));
+}
+
+#[test]
+fn hash_lookup_uses_api_key_hash_index() {
+    let pool = api_key_test_pool();
+    let dummy_hash = hash_api_key("explain-plan-dummy-key-for-index-check");
+    pool.with_read(|conn| {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", API_KEY_HASH_LOOKUP_SQL))?;
+        let mut rows = stmt.query(params![dummy_hash])?;
+        let mut details = Vec::new();
+        while let Some(row) = rows.next()? {
+            details.push(row.get::<_, String>(3)?);
+        }
+        assert!(
+            details.iter().any(|d| {
+                d.contains("index_users_on_api_key_hash") && d.contains("api_key_hash=?")
+            }),
+            "EXPLAIN QUERY PLAN should be an equality lookup on index_users_on_api_key_hash, got: {:?}",
+            details
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn principal_resolves_distinct_users_with_same_prefix() {
+    let pool = api_key_test_pool();
+    let key_one = "abcdef01-user-one-key-aaaaaaaa";
+    let key_two = "abcdef01-user-two-key-bbbbbbbb";
+    pool.with_write(|conn| {
+        conn.execute(
+            "INSERT INTO users (id, email, name, admin, is_anonymous, api_key_hash, api_key_prefix) \
+             VALUES (2, 'u2@example.com', 'User2', 0, 0, ?1, ?2)",
+            params![hash_api_key(key_one), api_key_prefix(key_one)],
+        )?;
+        conn.execute(
+            "UPDATE users SET api_key_hash = ?1, api_key_prefix = ?2 WHERE id = 1",
+            params![hash_api_key(key_two), api_key_prefix(key_two)],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let principal_gw = ApiKeyPrincipalSqliteGateway::new(pool);
+    assert_eq!(
+        principal_gw.principal_for_api_key(key_one).unwrap().id,
+        2
+    );
+    assert_eq!(
+        principal_gw.principal_for_api_key(key_two).unwrap().id,
+        1
+    );
 }

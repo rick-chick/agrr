@@ -8,6 +8,22 @@ pub struct FarmWeatherFetchLocks {
     inner: Arc<Mutex<HashMap<i64, Arc<Mutex<()>>>>>,
 }
 
+struct FarmLockCleanup {
+    farm_id: i64,
+    mutex: Arc<Mutex<()>>,
+    map: Arc<Mutex<HashMap<i64, Arc<Mutex<()>>>>>,
+}
+
+impl Drop for FarmLockCleanup {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.map.lock() {
+            if Arc::strong_count(&self.mutex) == 2 {
+                map.remove(&self.farm_id);
+            }
+        }
+    }
+}
+
 impl FarmWeatherFetchLocks {
     pub fn new() -> Self {
         Self::default()
@@ -19,7 +35,7 @@ impl FarmWeatherFetchLocks {
         farm_id: i64,
         step: impl FnOnce() -> Result<R, String>,
     ) -> Result<R, String> {
-        let farm_mutex = {
+        let owned = {
             let mut map = self
                 .inner
                 .lock()
@@ -28,10 +44,24 @@ impl FarmWeatherFetchLocks {
                 .or_insert_with(|| Arc::new(Mutex::new(())))
                 .clone()
         };
-        let _guard = farm_mutex
-            .lock()
-            .map_err(|e| format!("farm weather lock poisoned farm_id={farm_id}: {e}"))?;
-        step()
+        let cleanup = FarmLockCleanup {
+            farm_id,
+            mutex: owned,
+            map: self.inner.clone(),
+        };
+        let result = {
+            let _guard = cleanup
+                .mutex
+                .lock()
+                .map_err(|e| format!("farm weather lock poisoned farm_id={farm_id}: {e}"))?;
+            step()
+        };
+        result
+    }
+
+    #[cfg(test)]
+    fn test_map_len(&self) -> usize {
+        self.inner.lock().map(|m| m.len()).unwrap_or(0)
     }
 }
 
@@ -153,5 +183,68 @@ mod tests {
         );
         release_first.store(true, Ordering::SeqCst);
         handle_second.join().expect("join second");
+    }
+
+    #[test]
+    fn map_empty_after_lock_released() {
+        let locks = FarmWeatherFetchLocks::new();
+        locks
+            .with_farm_lock(7, || Ok::<_, String>(()))
+            .expect("farm lock");
+        assert_eq!(locks.test_map_len(), 0);
+    }
+
+    #[test]
+    fn map_empty_after_step_panics() {
+        let locks = FarmWeatherFetchLocks::new();
+        let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = locks.with_farm_lock(9, || -> Result<(), String> {
+                panic!("step panic");
+            });
+        }));
+        assert!(panic_result.is_err());
+        assert_eq!(locks.test_map_len(), 0);
+    }
+
+    #[test]
+    fn map_retains_entry_while_another_thread_waits() {
+        let locks = FarmWeatherFetchLocks::new();
+        let release_first = Arc::new(AtomicBool::new(false));
+        let locks_a = locks.clone();
+        let release = release_first.clone();
+        let handle = thread::spawn(move || {
+            locks_a
+                .with_farm_lock(3, || {
+                    while !release.load(Ordering::SeqCst) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                })
+                .expect("holder");
+        });
+        assert!(
+            wait_until(Duration::from_secs(1), || locks.test_map_len() == 1),
+            "map should retain farm entry while lock is held"
+        );
+        let locks_b = locks.clone();
+        let entered = Arc::new(AtomicBool::new(false));
+        let entered_in = entered.clone();
+        let waiter = thread::spawn(move || {
+            locks_b
+                .with_farm_lock(3, || {
+                    entered_in.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .expect("waiter");
+        });
+        assert!(
+            !wait_until(Duration::from_millis(80), || entered.load(Ordering::SeqCst)),
+            "waiter should block"
+        );
+        assert_eq!(locks.test_map_len(), 1);
+        release_first.store(true, Ordering::SeqCst);
+        handle.join().expect("join holder");
+        waiter.join().expect("join waiter");
+        assert_eq!(locks.test_map_len(), 0);
     }
 }

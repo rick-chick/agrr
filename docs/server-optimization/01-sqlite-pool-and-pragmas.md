@@ -32,7 +32,7 @@
 | ネストトランザクション | `scope.rs` が `thread_local! { static WRITE_SCOPE: RefCell<Option<Connection>> }` を使い、同一スレッド内の再入 `with_read` / `with_write` を単一トランザクション接続にルーティングしている | `crates/agrr-adapters-sqlite/src/pool/scope.rs:6-46` |
 | 手動 `BEGIN IMMEDIATE` とロールバック漏れ | 4 ゲートウェイが `with_write*` 内で手動 `BEGIN IMMEDIATE` / `COMMIT` しており、うち 3 箇所はエラー時の `ROLLBACK` 漏れがある（常駐書き込み接続化で未終了トランザクション残留の原因になる） | `application_database_clear_gateway.rs:21-28`, `field_cultivation_sync_gateway.rs:121-206`, `organization_sqlite_gateway.rs:140-156`, `user_account_sqlite_gateway.rs:77-86` |
 | DB ファイル差し替え・`:memory:`・`foreign_keys` | テスト内の `remove_file` は全て `SqlitePool::new` 前。`SqlitePool::new(":memory:")` は 0 件。本番コードでの `PRAGMA foreign_keys` 切替は 0 件 | コードベース全件調査で確認済み |
-| スコープ外として確認済み | `FieldCultivationClimateSourceSqliteGateway`（`climate_source_gateway.rs:30`）の直接 `Connection::open` 化、および高頻度認証クエリの `prepare_cached` 化は本課題スコープ外（別タスク／課題 05 で対応） | 協議決定 |
+| スコープ外として確認済み | `FieldCultivationClimateSourceSqliteGateway`（`climate_source_gateway.rs:30`）の直接 `Connection::open` 化、および高頻度認証クエリの `prepare_cached` 化は本課題スコープ外。`prepare_cached` は課題 05 の完了条件にもしない（05 の不採用） | 協議決定 |
 
 ---
 
@@ -179,7 +179,7 @@
 ## 9. 関連課題との依存
 
 - **課題 03（非同期ワーカーからのブロッキング分離）**: 本課題の `SqlitePool` 設計（特に `scope.rs` のスレッド親和性）が課題 03 の `spawn_blocking` 境界の前提になる。
-- **課題 05（認証クエリ最適化）**: プール化完了後に API キー検索最適化・`prepare_cached` を組み合わせることで認証レイテンシをさらに削減できる。
+- **課題 05（認証クエリ最適化）**: プール化は完了している。05 の役割協議は API キー検索を `api_key_hash` のユニークインデックス直引きに決め、`prepare_cached` は 05 の完了条件にしない。
 - **別タスク候補**: `FieldCultivationClimateSourceSqliteGateway`（`climate_source_gateway.rs:30`）の `SqlitePool` 経由化。
 
 ---

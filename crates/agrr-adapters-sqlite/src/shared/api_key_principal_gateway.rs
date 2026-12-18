@@ -6,6 +6,11 @@ use agrr_domain::shared::dtos::{parse_api_key_scopes_json, SessionPrincipal};
 use agrr_domain::shared::gateways::ApiKeyPrincipalGateway;
 use rusqlite::{params, OptionalExtension};
 
+pub(crate) const API_KEY_HASH_LOOKUP_SQL: &str = "\
+SELECT id, COALESCE(email, ''), COALESCE(name, ''), \
+COALESCE(admin, 0), COALESCE(is_anonymous, 0), api_key_scopes, api_key_hash \
+FROM users WHERE api_key_hash = ?1";
+
 pub struct ApiKeyPrincipalSqliteGateway {
     pool: SqlitePool,
 }
@@ -44,22 +49,17 @@ impl ApiKeyPrincipalSqliteGateway {
 
 impl ApiKeyPrincipalGateway for ApiKeyPrincipalSqliteGateway {
     fn principal_for_api_key(&self, api_key: &str) -> Option<SessionPrincipal> {
-        let prefix = api_key_prefix(api_key);
+        let key_hash = hash_api_key(api_key);
 
         if let Ok(principal) = self.pool.with_read(|conn| {
-                let mut stmt = conn.prepare(
-                    "SELECT id, COALESCE(email, ''), COALESCE(name, ''), \
-                     COALESCE(admin, 0), COALESCE(is_anonymous, 0), api_key_scopes, api_key_hash \
-                     FROM users WHERE api_key_prefix = ?1 AND api_key_hash IS NOT NULL",
-                )?;
-                let mut rows = stmt.query(params![prefix])?;
-                while let Some(row) = rows.next()? {
+                conn.query_row(API_KEY_HASH_LOOKUP_SQL, params![key_hash], |row| {
                     let stored_hash: String = row.get(6)?;
                     if verify_api_key_hash(api_key, &stored_hash) {
-                        return Self::row_to_principal(row);
+                        Self::row_to_principal(row)
+                    } else {
+                        Err(rusqlite::Error::QueryReturnedNoRows)
                     }
-                }
-                Err(rusqlite::Error::QueryReturnedNoRows)
+                })
             }) {
             return Some(principal);
         }

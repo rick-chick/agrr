@@ -10,7 +10,7 @@
 | [02-gcs-token-and-weather-cache](02-gcs-token-and-weather-cache.md) | #2 | 大 | GCS I/O ごとにメタデータサーバーへトークン取得。年次天気 JSON の直列取得・無キャッシュ・upsert 直後の再読込、`WeatherDataGatewayBundle` の毎リクエスト再生成 |
 | [03-async-blocking-offload](03-async-blocking-offload.md) | #3 | 大 | HTTP ワーカー上の同期 SQLite / GCS / daemon / 起動バックフィルを `spawn_blocking` へ分離。実装済み |
 | [04-http-compression-runtime-and-daemon](04-http-compression-runtime-and-daemon.md) | #5 | 中 | HTTP レスポンス圧縮未導入、`[profile.release]` 未設定、1 プロセス内に multi-thread Tokio Runtime が 4 つ、`AgrrDaemonClient` の 1 リクエスト 3 回ソケット接続 |
-| 05-auth-query-and-memory-hygiene（文書未作成） | #6 | 低〜中 | API キー検索が `api_key_hash` のユニークインデックスを使わず `api_key_prefix` でスキャン、Masters API の二重認証、掃除されないインメモリ `HashMap` 群 |
+| [05-auth-query-and-memory-hygiene](05-auth-query-and-memory-hygiene.md) | #6 | 低〜中 | API キー検索をハッシュのユニークインデックスへ、Masters の二重認証をリクエスト内の解決結果へ、インメモリ Map の掃除。実装済み |
 
 ※ 本一覧はユーザー指定の元項目 **1, 2, 3, 5, 6** を対象とする（元項目 4: コールドスタート・Docker ベースイメージ・未使用キャッシュ DB 整理は対象外）。
 
