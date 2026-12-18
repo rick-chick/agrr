@@ -51,7 +51,6 @@ export function buildSiteStructuredDataGraph(
       '@id': organizationId,
       name: 'AGRR',
       url: `${baseUrl}/`,
-      email: 'support@agrr.net',
       address: {
         '@type': 'PostalAddress',
         addressCountry: 'JP'

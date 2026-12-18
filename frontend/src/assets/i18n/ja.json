@@ -4070,7 +4070,7 @@
         "location": "所在地: 日本",
         "initiative": "取り組み: 市民農園での栽培経験に加え、公開されている農業技術資料・論文を参照し、作物別の栽培要件や計画づくりの知見を整理して発信しています。",
         "contact_form": "お問い合わせフォーム",
-        "contact_html": "連絡先: {{email_link}}（{{contact_link}} もご利用ください）",
+        "contact_html": "連絡先: {{contact_link}}",
         "ads_notice_html": "広告: 本サイトでは Google AdSense を利用し、広告配信に Cookie を用いることがあります。詳細は{{privacy_link}}をご確認ください。",
         "privacy_link_text": "プライバシーポリシー",
         "sources_and_updates": "各記事末尾に主な参考文献や公開資料のリンクを記載し、内容は随時見直して最新の研究や実測データに基づき更新します。"
@@ -4087,8 +4087,8 @@
       "description": "AGRRへのお問い合わせはこちらから。サービスに関するご質問、ご要望、技術的なサポートなど、お気軽にご連絡ください。",
       "heading": "お問い合わせ",
       "intro": "AGRRに関するお問い合わせは、以下の方法でお願いいたします。",
-      "email_section_title": "メールでのお問い合わせ",
-      "email_intro": "以下のメールアドレスまでご連絡ください：",
+      "email_section_title": "お問い合わせフォーム",
+      "email_intro": "以下のフォームからご連絡ください。",
       "email_note": "※ 通常、1〜3営業日以内にご返信いたします。",
       "notes_title": "お問い合わせの際の注意事項",
       "notes": [

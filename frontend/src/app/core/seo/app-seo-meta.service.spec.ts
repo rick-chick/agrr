@@ -202,8 +202,9 @@ describe('AppSeoMetaService', () => {
     const organization = graph.find((node) => node['@type'] === 'Organization');
     expect(organization).toMatchObject({
       name: 'AGRR',
-      email: 'support@agrr.net'
+      url: expect.stringMatching(/^https?:\/\//)
     });
+    expect(organization).not.toHaveProperty('email');
   });
 
   it('injects FAQPage JSON-LD on /contact with i18n FAQ items', () => {

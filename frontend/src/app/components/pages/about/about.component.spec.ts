@@ -40,7 +40,7 @@ const aboutTranslation = {
         location: 'Location: Japan',
         initiative: 'Initiative: community garden research',
         contact_form: 'Contact Form',
-        contact_html: 'Contact: {{email_link}} (you can also use the {{contact_link}})',
+        contact_html: 'Contact: {{contact_link}}',
         ads_notice_html:
           'Ads: This site may use cookies for ad delivery. Please see the {{privacy_link}} for details.',
         privacy_link_text: 'Privacy Policy',
@@ -76,12 +76,12 @@ describe('AboutComponent', () => {
   it('renders operator contact and privacy references as accessible links', () => {
     const root = fixture.nativeElement as HTMLElement;
     const operatorInfo = root.querySelector('#operator-info');
-    const emailLink = operatorInfo?.querySelector('a[href="mailto:support@agrr.net"]');
+    const emailLink = operatorInfo?.querySelector('a[href^="mailto:"]');
     const contactLink = operatorInfo?.querySelector('a[href="/contact"]');
     const privacyLink = operatorInfo?.querySelector('a[href="/privacy"]');
 
-    expect(emailLink).not.toBeNull();
-    expect(emailLink?.textContent).toContain('support@agrr.net');
+    expect(emailLink).toBeNull();
+    expect(operatorInfo?.textContent).not.toContain('support@agrr.net');
     expect(contactLink).not.toBeNull();
     expect(contactLink?.textContent).toContain('Contact Form');
     expect(privacyLink).not.toBeNull();

@@ -80,7 +80,6 @@ export class AboutComponent {
   get operatorContactParams(): Record<string, string> {
     const contactText = this.translate.instant('pages.about.operator.contact_form');
     return {
-      email_link: '<a href="mailto:support@agrr.net">support@agrr.net</a>',
       contact_link: `<a href="/contact">${contactText}</a>`
     };
   }

@@ -4034,7 +4034,7 @@
         "location": "Location: Japan",
         "initiative": "Initiative: In addition to hands-on experience at a community garden, we reference publicly available agricultural technical materials and papers to organize crop-specific requirements and planning insights.",
         "contact_form": "Contact Form",
-        "contact_html": "Contact: {{email_link}} (you can also use the {{contact_link}})",
+        "contact_html": "Contact: {{contact_link}}",
         "ads_notice_html": "Ads: This site uses Google AdSense and may use cookies for ad delivery. Please see the {{privacy_link}} for details.",
         "privacy_link_text": "Privacy Policy",
         "sources_and_updates": "We list key references and public materials at the end of each article and continually update content based on the latest research and field data."
@@ -4051,8 +4051,8 @@
       "description": "Contact AGRR here. Feel free to reach out with questions about the service, requests, technical support, and more.",
       "heading": "Contact Us",
       "intro": "Please contact us using the following method regarding AGRR.",
-      "email_section_title": "Email Contact",
-      "email_intro": "Please contact us at the following email address:",
+      "email_section_title": "Contact Form",
+      "email_intro": "Please contact us using the form below.",
       "email_note": "* We typically respond within 1-3 business days.",
       "notes_title": "Notes for Inquiries",
       "notes": [
