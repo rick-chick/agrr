@@ -1,10 +1,10 @@
 //! Cultivation-plan optimization phase updates and Cable broadcasts (edge adapter).
 
-use agrr_adapters_agrr::is_daemon_unavailable_message;
 use crate::adapters::PassthroughTranslator;
 use crate::cable::CableHub;
 use crate::optimization_chain_telemetry::{StepOutcome, StepTimer};
 use crate::state::AppState;
+use agrr_adapters_agrr::is_daemon_unavailable_message;
 use agrr_adapters_sqlite::{CultivationPlanSqliteGateway, PlanVarianceLearningSqliteGateway};
 use agrr_domain::cultivation_plan::dtos::{
     AdvanceCultivationPlanPhaseInput, CultivationPlanPhaseName,
@@ -52,9 +52,9 @@ pub(crate) fn plan_optimization_guard(
             Ok(status) => Ok(PlanOptimizationGuard::Stopped {
                 status: Some(status),
             }),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(PlanOptimizationGuard::Stopped {
-                status: None,
-            }),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                Ok(PlanOptimizationGuard::Stopped { status: None })
+            }
             Err(err) => Err(err),
         }
     })
@@ -255,8 +255,8 @@ pub(crate) fn broadcast_completed(
         .filter_map(|fc| fc.status.clone())
         .collect();
     let plan_status = plan.status.as_deref().unwrap_or("");
-    let all_fc_completed = !field_cultivations.is_empty()
-        && statuses.iter().all(|s| s == "completed");
+    let all_fc_completed =
+        !field_cultivations.is_empty() && statuses.iter().all(|s| s == "completed");
     if plan_status != "completed" || !all_fc_completed {
         eprintln!(
             "optimization chain: skip broadcast_completed plan_id={plan_id} status={plan_status} field_cultivations={}",

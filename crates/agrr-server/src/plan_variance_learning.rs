@@ -89,11 +89,7 @@ impl PlanVarianceLearningProposalProgressUpdateOutputPort for VarianceLearningUp
         self.body = Some(VarianceLearningUpdateOutcome::Success(dto));
     }
 
-    fn on_record_invalid(
-        &mut self,
-        errors: BTreeMap<String, Vec<String>>,
-        fallback_message: &str,
-    ) {
+    fn on_record_invalid(&mut self, errors: BTreeMap<String, Vec<String>>, fallback_message: &str) {
         self.body = Some(VarianceLearningUpdateOutcome::Invalid(
             errors,
             fallback_message.to_string(),
@@ -137,7 +133,11 @@ fn snapshot_to_json(snapshot: &PlanVarianceLearningSnapshotRead) -> Value {
     if let Some(context) = &snapshot.learn_handoff.bp_timing_apply_context {
         handoff.insert("bp_timing_apply_context".into(), context.clone());
     }
-    if !snapshot.learn_handoff.blueprint_prefill_by_crop_id.is_empty() {
+    if !snapshot
+        .learn_handoff
+        .blueprint_prefill_by_crop_id
+        .is_empty()
+    {
         handoff.insert(
             "blueprint_prefill_by_crop_id".into(),
             Value::Object(
@@ -159,57 +159,56 @@ async fn show_variance_learning(
     jar: CookieJar,
     Path(plan_id): Path<i64>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let variance_gateway = PlanVarianceLearningSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let variance_gateway = PlanVarianceLearningSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
 
-    let mut presenter = VarianceLearningPresenter { body: None };
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
+        let mut presenter = VarianceLearningPresenter { body: None };
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
 
-    let mut interactor = PlanVarianceLearningReadInteractor::new(
-        &mut presenter,
-        user_id,
-        plan_id,
-        &plan_gateway,
-        &variance_gateway,
-        &translator,
-        &logger,
-        &user_lookup,
-        &scope_gateway,
-    );
+        let mut interactor = PlanVarianceLearningReadInteractor::new(
+            &mut presenter,
+            user_id,
+            plan_id,
+            &plan_gateway,
+            &variance_gateway,
+            &translator,
+            &logger,
+            &user_lookup,
+            &scope_gateway,
+        );
 
-    match interactor.call() {
-        Ok(()) => match presenter.body {
-            Some(VarianceLearningOutcome::Success(snapshot)) => {
-                Ok(Json(snapshot_to_json(&snapshot)))
-            }
-            Some(VarianceLearningOutcome::NotFound) | None => Err((
+        match interactor.call() {
+            Ok(()) => match presenter.body {
+                Some(VarianceLearningOutcome::Success(snapshot)) => {
+                    Ok(Json(snapshot_to_json(&snapshot)))
+                }
+                Some(VarianceLearningOutcome::NotFound) | None => Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(json!({"errors": ["not_found"]})),
+                )),
+            },
+            Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
                 axum::http::StatusCode::NOT_FOUND,
                 Json(json!({"errors": ["not_found"]})),
             )),
-        },
-        Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(json!({"errors": ["not_found"]})),
-        )),
-        Err(err) => {
-            tracing::error!("variance_learning read failed: {err}");
-            Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            ))
+            Err(err) => {
+                tracing::error!("variance_learning read failed: {err}");
+                Err((
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                ))
+            }
         }
-    }
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -300,6 +299,7 @@ async fn patch_variance_learning(
     Path(plan_id): Path<i64>,
     Json(body): Json<PatchVarianceLearningBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+    crate::blocking::run_blocking_http_result(move || {
     let user_id = user_id_from_session(&state, &jar).map_err(|status| {
         (
             status,
@@ -390,6 +390,7 @@ async fn patch_variance_learning(
     }
 
     finalize_patch_response(&presenter)
+}).await
 }
 
 async fn import_variance_learning(
@@ -398,110 +399,109 @@ async fn import_variance_learning(
     Path(plan_id): Path<i64>,
     Json(body): Json<ImportVarianceLearningBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let target_plan = plan_gateway.find_by_id(plan_id).map_err(|err| {
-        if err.downcast_ref::<RecordNotFoundError>().is_some() {
-            (
-                axum::http::StatusCode::NOT_FOUND,
-                Json(json!({"errors": ["not_found"]})),
-            )
-        } else {
-            tracing::error!("variance_learning import plan lookup failed: {err}");
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            )
-        }
-    })?;
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let target_plan = plan_gateway.find_by_id(plan_id).map_err(|err| {
+            if err.downcast_ref::<RecordNotFoundError>().is_some() {
+                (
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(json!({"errors": ["not_found"]})),
+                )
+            } else {
+                tracing::error!("variance_learning import plan lookup failed: {err}");
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )
+            }
+        })?;
 
-    if let Err(err) = run_carryover_after_create(
-        &state,
-        user_id,
-        plan_id,
-        target_plan.farm_id,
-        body.source_plan_id,
-    ) {
-        if err.downcast_ref::<RecordNotFoundError>().is_some() {
+        if let Err(err) = run_carryover_after_create(
+            &state,
+            user_id,
+            plan_id,
+            target_plan.farm_id,
+            body.source_plan_id,
+        ) {
+            if err.downcast_ref::<RecordNotFoundError>().is_some() {
+                return Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(json!({"errors": ["not_found"]})),
+                ));
+            }
+            let message = err
+                .downcast_ref::<agrr_domain::shared::exceptions::RecordInvalidError>()
+                .and_then(|invalid| invalid.detail_message())
+                .unwrap_or("carryover failed")
+                .to_string();
             return Err((
-                axum::http::StatusCode::NOT_FOUND,
-                Json(json!({"errors": ["not_found"]})),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": [message]})),
             ));
         }
-        let message = err
-            .downcast_ref::<agrr_domain::shared::exceptions::RecordInvalidError>()
-            .and_then(|invalid| invalid.detail_message())
-            .unwrap_or("carryover failed")
-            .to_string();
-        return Err((
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": [message]})),
-        ));
-    }
 
-    let variance_gateway = PlanVarianceLearningSqliteGateway::new(pool.clone());
-    let snapshot = variance_gateway
-        .find_by_plan_id(plan_id)
-        .map_err(|err| {
-            tracing::error!("variance_learning import read-back failed: {err}");
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            )
-        })?;
+        let variance_gateway = PlanVarianceLearningSqliteGateway::new(pool.clone());
+        let snapshot = variance_gateway
+            .find_by_plan_id(plan_id)
+            .map_err(|err| {
+                tracing::error!("variance_learning import read-back failed: {err}");
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )
+            })?
+            .ok_or_else(|| {
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )
+            })?;
 
-    let progress = variance_gateway
-        .find_proposal_application_progress_by_plan_id(plan_id)
-        .map_err(|err| {
-            tracing::error!("variance_learning import progress read failed: {err}");
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            )
-        })?;
+        let progress = variance_gateway
+            .find_proposal_application_progress_by_plan_id(plan_id)
+            .map_err(|err| {
+                tracing::error!("variance_learning import progress read failed: {err}");
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )
+            })?;
 
-    let orchestration = variance_gateway
-        .find_reorganize_orchestration_progress_by_plan_id(plan_id)
-        .map_err(|err| {
-            tracing::error!("variance_learning import orchestration read failed: {err}");
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            )
-        })?;
+        let orchestration = variance_gateway
+            .find_reorganize_orchestration_progress_by_plan_id(plan_id)
+            .map_err(|err| {
+                tracing::error!("variance_learning import orchestration read failed: {err}");
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )
+            })?;
 
-    let learn_handoff = variance_gateway
-        .find_learn_handoff_by_plan_id(plan_id)
-        .map_err(|err| {
-            tracing::error!("variance_learning import handoff read failed: {err}");
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            )
-        })?;
+        let learn_handoff = variance_gateway
+            .find_learn_handoff_by_plan_id(plan_id)
+            .map_err(|err| {
+                tracing::error!("variance_learning import handoff read failed: {err}");
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )
+            })?;
 
-    let merged = assemble_plan_variance_learning_snapshot(
-        snapshot.plan_id,
-        Some(snapshot),
-        progress,
-        orchestration,
-        learn_handoff,
-    );
+        let merged = assemble_plan_variance_learning_snapshot(
+            snapshot.plan_id,
+            Some(snapshot),
+            progress,
+            orchestration,
+            learn_handoff,
+        );
 
-    Ok(Json(snapshot_to_json(&merged)))
+        Ok(Json(snapshot_to_json(&merged)))
+    })
+    .await
 }
 
 struct VarianceLearningReoptimizeEnqueueAdapter {
@@ -509,15 +509,9 @@ struct VarianceLearningReoptimizeEnqueueAdapter {
 }
 
 impl PlanVarianceLearningReoptimizeEnqueuePort for VarianceLearningReoptimizeEnqueueAdapter {
-    fn enqueue(
-        &self,
-        plan_id: i64,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        if enqueue_private_plan_optimization_chain(
-            plan_id,
-            "PlansOptimizationChannel",
-            &self.state,
-        ) {
+    fn enqueue(&self, plan_id: i64) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if enqueue_private_plan_optimization_chain(plan_id, "PlansOptimizationChannel", &self.state)
+        {
             Ok(())
         } else {
             Err("optimization chain could not start".into())
@@ -549,50 +543,49 @@ async fn reoptimize_variance_learning(
     jar: CookieJar,
     Path(plan_id): Path<i64>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let variance_gateway = PlanVarianceLearningSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let enqueue = VarianceLearningReoptimizeEnqueueAdapter {
-        state: state.clone(),
-    };
-    let mut presenter = VarianceLearningReoptimizePresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let variance_gateway = PlanVarianceLearningSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let enqueue = VarianceLearningReoptimizeEnqueueAdapter {
+            state: state.clone(),
+        };
+        let mut presenter = VarianceLearningReoptimizePresenter { body: None };
 
-    let mut interactor = PlanVarianceLearningReoptimizeInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &enqueue,
-        &variance_gateway,
-        &scope_gateway,
-    );
+        let mut interactor = PlanVarianceLearningReoptimizeInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &enqueue,
+            &variance_gateway,
+            &scope_gateway,
+        );
 
-    match interactor.call(PlanVarianceLearningReoptimizeInput { user_id, plan_id }) {
-        Ok(()) => match presenter.body {
-            Some(VarianceLearningReoptimizeOutcome::Success { plan_id }) => Ok(Json(json!({
-                "success": true,
-                "plan_id": plan_id,
-                "optimization_enqueued": true,
-            }))),
-            Some(VarianceLearningReoptimizeOutcome::NotFound) | None => Err((
-                axum::http::StatusCode::NOT_FOUND,
-                Json(json!({"errors": ["not_found"]})),
-            )),
-        },
-        Err(err) => {
-            tracing::error!("variance_learning reoptimize failed: {err}");
-            Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            ))
+        match interactor.call(PlanVarianceLearningReoptimizeInput { user_id, plan_id }) {
+            Ok(()) => match presenter.body {
+                Some(VarianceLearningReoptimizeOutcome::Success { plan_id }) => Ok(Json(json!({
+                    "success": true,
+                    "plan_id": plan_id,
+                    "optimization_enqueued": true,
+                }))),
+                Some(VarianceLearningReoptimizeOutcome::NotFound) | None => Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(json!({"errors": ["not_found"]})),
+                )),
+            },
+            Err(err) => {
+                tracing::error!("variance_learning reoptimize failed: {err}");
+                Err((
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                ))
+            }
         }
-    }
+    })
+    .await
 }
 
 pub fn run_carryover_after_create(

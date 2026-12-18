@@ -1,15 +1,17 @@
 //! Shared test fixtures for `agrr-server` integration tests.
 
 use crate::cable::CableHub;
-use crate::farm_weather_fetch_locks::FarmWeatherFetchLocks;
-use crate::plan_optimization_chain_locks::PlanOptimizationChainLocks;
-use crate::plan_task_schedule_regen_locks::PlanTaskScheduleRegenLocks;
-use crate::jobs::JobChainDispatcher;
-use crate::state::{AppState, DEFAULT_OPTIMIZATION_MAX_CONCURRENT_CHAINS, TEST_TASK_SCHEDULE_REGEN_DEBOUNCE};
-use crate::locale_catalog::LocaleCatalog;
 use crate::contact_message_rate_limit::{ContactMessageRateLimitConfig, ContactMessageRateLimiter};
 use crate::contact_message_turnstile::TurnstileVerifier;
+use crate::farm_weather_fetch_locks::FarmWeatherFetchLocks;
+use crate::jobs::JobChainDispatcher;
+use crate::locale_catalog::LocaleCatalog;
 use crate::masters_rate_limit::{MastersRateLimitConfig, MastersRateLimiter};
+use crate::plan_optimization_chain_locks::PlanOptimizationChainLocks;
+use crate::plan_task_schedule_regen_locks::PlanTaskScheduleRegenLocks;
+use crate::state::{
+    AppState, DEFAULT_OPTIMIZATION_MAX_CONCURRENT_CHAINS, TEST_TASK_SCHEDULE_REGEN_DEBOUNCE,
+};
 use agrr_adapters_sqlite::{PredictedWeatherGatewayBundle, SqlitePool};
 use agrr_domain::weather_data::gateways::WeatherDataGateway;
 use std::sync::Arc;
@@ -198,7 +200,10 @@ pub fn test_app_state(pool: SqlitePool) -> AppState {
             _: i64,
             _: time::Date,
             _: time::Date,
-        ) -> Result<Vec<agrr_domain::weather_data::dtos::WeatherData>, agrr_domain::weather_data::gateways::WeatherDataStorageError> {
+        ) -> Result<
+            Vec<agrr_domain::weather_data::dtos::WeatherData>,
+            agrr_domain::weather_data::gateways::WeatherDataStorageError,
+        > {
             Ok(vec![])
         }
         fn weather_data_count(
@@ -220,13 +225,15 @@ pub fn test_app_state(pool: SqlitePool) -> AppState {
         fn earliest_date(
             &self,
             _: i64,
-        ) -> Result<Option<time::Date>, agrr_domain::weather_data::gateways::WeatherDataStorageError> {
+        ) -> Result<Option<time::Date>, agrr_domain::weather_data::gateways::WeatherDataStorageError>
+        {
             Ok(None)
         }
         fn latest_date(
             &self,
             _: i64,
-        ) -> Result<Option<time::Date>, agrr_domain::weather_data::gateways::WeatherDataStorageError> {
+        ) -> Result<Option<time::Date>, agrr_domain::weather_data::gateways::WeatherDataStorageError>
+        {
             Ok(None)
         }
         fn upsert_weather_data(
@@ -249,11 +256,12 @@ pub fn test_app_state(pool: SqlitePool) -> AppState {
             _: f64,
             _: Option<f64>,
             _: Option<&str>,
-        ) -> Result<agrr_domain::weather_data::gateways::WeatherLocationRecord, Box<dyn std::error::Error + Send + Sync>>
-        {
+        ) -> Result<
+            agrr_domain::weather_data::gateways::WeatherLocationRecord,
+            Box<dyn std::error::Error + Send + Sync>,
+        > {
             Err("not used".into())
         }
-
     }
 
     let predicted_weather = PredictedWeatherGatewayBundle::resolve(pool.clone())
@@ -274,7 +282,9 @@ pub fn test_app_state(pool: SqlitePool) -> AppState {
         )),
         task_schedule_regen_dispatcher: Arc::new(JobChainDispatcher::new()),
         task_schedule_regen_debounce: TEST_TASK_SCHEDULE_REGEN_DEBOUNCE,
-        task_schedule_regen_tokens: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        task_schedule_regen_tokens: Arc::new(std::sync::Mutex::new(
+            std::collections::HashMap::new(),
+        )),
         plan_task_schedule_regen_locks: PlanTaskScheduleRegenLocks::new(),
         plan_optimization_chain_locks: PlanOptimizationChainLocks::new(),
         farm_weather_fetch_locks: FarmWeatherFetchLocks::new(),
@@ -288,7 +298,10 @@ pub fn test_app_state(pool: SqlitePool) -> AppState {
         )),
         masters_rate_limit: Arc::new(MastersRateLimiter::new(MastersRateLimitConfig::from_env())),
         contact_message_rate_limit: Arc::new(ContactMessageRateLimiter::new(
-            ContactMessageRateLimitConfig { limit: 10, period_secs: 60 },
+            ContactMessageRateLimitConfig {
+                limit: 10,
+                period_secs: 60,
+            },
         )),
         captcha_verifier: Arc::new(TurnstileVerifier::from_env()),
     }
@@ -299,4 +312,3 @@ pub fn test_app_state_with_backdoor(pool: SqlitePool, token: &str) -> AppState {
     state.backdoor_token = Arc::new(token.to_string());
     state
 }
-

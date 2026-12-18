@@ -59,10 +59,9 @@ pub fn remote_ip_from_headers(headers: &HeaderMap) -> Option<String> {
 fn failure_response(failure: CreateContactMessageFailure) -> (StatusCode, Json<serde_json::Value>) {
     use agrr_domain::contact_messages::dtos::CreateContactMessageFailureKind;
     let (status, json) = match failure.kind {
-        CreateContactMessageFailureKind::RateLimit => (
-            StatusCode::TOO_MANY_REQUESTS,
-            single_failure("rate_limit"),
-        ),
+        CreateContactMessageFailureKind::RateLimit => {
+            (StatusCode::TOO_MANY_REQUESTS, single_failure("rate_limit"))
+        }
         CreateContactMessageFailureKind::Captcha => {
             let message = failure.message.unwrap_or_default();
             (
@@ -110,32 +109,36 @@ async fn create(
     headers: HeaderMap,
     Json(body): Json<ContactMessageBody>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
-    let gateway = ContactMessageSqliteGateway::new(state.sqlite.clone());
-    let remote_ip = remote_ip_from_headers(&headers).unwrap_or_else(|| "unknown".to_string());
-    let captcha = state.captcha_verifier.as_ref();
-    let rate_limit = ContactMessageRateLimiterAdapter::new(&state.contact_message_rate_limit, &remote_ip);
-    let mut presenter = CreatePresenter { body: None };
-    let input = CreateContactMessageInput::new(
-        body.name,
-        body.email,
-        body.subject,
-        body.message,
-        body.source,
-        body.captcha_token,
-        Some(remote_ip),
-    );
-    let mut interactor = CreateContactMessageInteractor::new(
-        &mut presenter,
-        &gateway,
-        captcha,
-        &rate_limit,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    match presenter.body {
-        Some(response) => Ok(response),
-        None => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    match crate::blocking::run_blocking_http(move || {
+        let gateway = ContactMessageSqliteGateway::new(state.sqlite.clone());
+        let remote_ip = remote_ip_from_headers(&headers).unwrap_or_else(|| "unknown".to_string());
+        let captcha = state.captcha_verifier.as_ref();
+        let rate_limit =
+            ContactMessageRateLimiterAdapter::new(&state.contact_message_rate_limit, &remote_ip);
+        let mut presenter = CreatePresenter { body: None };
+        let input = CreateContactMessageInput::new(
+            body.name,
+            body.email,
+            body.subject,
+            body.message,
+            body.source,
+            body.captcha_token,
+            Some(remote_ip),
+        );
+        let mut interactor =
+            CreateContactMessageInteractor::new(&mut presenter, &gateway, captcha, &rate_limit);
+        interactor
+            .call(input)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        match presenter.body {
+            Some(response) => Ok(response),
+            None => Err(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -156,8 +159,9 @@ mod tests {
 
     #[test]
     fn failure_response_captcha_returns_422_with_error_code() {
-        let (status, Json(json)) =
-            failure_response(CreateContactMessageFailure::captcha("Turnstile token is required"));
+        let (status, Json(json)) = failure_response(CreateContactMessageFailure::captcha(
+            "Turnstile token is required",
+        ));
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(json["errors"][0], "Turnstile token is required");
         assert_eq!(json["error_code"], "captcha_failed");

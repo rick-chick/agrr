@@ -4,13 +4,13 @@ use agrr_adapters_agrr::PredictionDaemonGateway;
 use agrr_domain::cultivation_plan::gateways::{
     AdjustWeatherPredictionGateway, WeatherPredictionService,
 };
-use agrr_domain::weather_data::dtos::{CultivationPlanWeather, WeatherLocation};
+use agrr_domain::cultivation_plan::normalizers::entry_schedule_weather_preparer;
+use agrr_domain::shared::hash::present;
 use agrr_domain::shared::ports::LoggerPort;
+use agrr_domain::weather_data::dtos::{CultivationPlanWeather, WeatherLocation};
 use agrr_domain::weather_data::gateways::{
     PredictedWeatherMetadataGateway, PredictedWeatherStoreGateway, WeatherDataGateway,
 };
-use agrr_domain::cultivation_plan::normalizers::entry_schedule_weather_preparer;
-use agrr_domain::shared::hash::present;
 use agrr_domain::weather_data::helpers::normalize_nested_weather_data;
 use agrr_domain::weather_data::interactors::WeatherPredictionInteractor;
 use agrr_domain::weather_data::WeatherPredictionError;
@@ -107,10 +107,7 @@ impl WeatherPredictionService for OwnedWeatherPredictionService {
     ) -> Option<Value> {
         self.with_interactor(|interactor| {
             interactor
-                .get_existing_prediction(
-                    Some(target_end_date),
-                    Some(cultivation_plan_weather),
-                )
+                .get_existing_prediction(Some(target_end_date), Some(cultivation_plan_weather))
                 .map(|r| normalize_nested_weather_data(r.data))
         })
         .ok()
@@ -189,7 +186,10 @@ fn parse_entry_schedule_target_end_date(
     reference_date: Date,
     prediction_end_date_raw: Option<&str>,
 ) -> Result<Date, WeatherPredictionError> {
-    if let Some(raw) = prediction_end_date_raw.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw) = prediction_end_date_raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return agrr_domain::cultivation_plan::helpers::parse_iso_date(raw).ok_or_else(|| {
             WeatherPredictionError::InsufficientPredictionData(format!(
                 "invalid prediction_end_date: {raw}"
@@ -209,8 +209,7 @@ fn resolve_entry_schedule_weather_data(
     target_end: Date,
     logger: &StderrLogger,
 ) -> Result<Value, WeatherPredictionError> {
-    let weather_data = if let Some(existing) =
-        service.get_existing_location_prediction(target_end)
+    let weather_data = if let Some(existing) = service.get_existing_location_prediction(target_end)
     {
         logger.info(&format!(
             "📡 [EntrySchedule] Weather cache hit (target_end_date={target_end})"
@@ -238,8 +237,7 @@ pub(crate) fn resolve_weather_for_entry_schedule(
     reference_date: Date,
     prediction_end_date_raw: Option<&str>,
 ) -> Result<Value, WeatherPredictionError> {
-    let target_end =
-        parse_entry_schedule_target_end_date(reference_date, prediction_end_date_raw)?;
+    let target_end = parse_entry_schedule_target_end_date(reference_date, prediction_end_date_raw)?;
     let logger = StderrLogger;
     let gateway = SqliteAdjustWeatherPredictionGateway::from_state(state);
     let service = gateway
@@ -255,14 +253,8 @@ fn log_entry_schedule_weather_payload(weather_data: &Value, logger: &StderrLogge
         .and_then(|d| d.as_array())
         .map(|a| a.len())
         .unwrap_or(0);
-    let has_lat = weather_data
-        .get("latitude")
-        .map(present)
-        .unwrap_or(false);
-    let has_lon = weather_data
-        .get("longitude")
-        .map(present)
-        .unwrap_or(false);
+    let has_lat = weather_data.get("latitude").map(present).unwrap_or(false);
+    let has_lon = weather_data.get("longitude").map(present).unwrap_or(false);
     logger.info(&format!(
         "📡 [EntrySchedule] Weather payload ready: days={days} latitude_present={has_lat} longitude_present={has_lon}"
     ));
@@ -273,9 +265,8 @@ fn prepare_candidates_weather_payload(
     weather_data: Value,
     weather_location: &WeatherLocation,
 ) -> Result<Value, WeatherPredictionError> {
-    entry_schedule_weather_preparer::prepare(weather_data, weather_location).map_err(|e| {
-        WeatherPredictionError::InsufficientPredictionData(e.to_string())
-    })
+    entry_schedule_weather_preparer::prepare(weather_data, weather_location)
+        .map_err(|e| WeatherPredictionError::InsufficientPredictionData(e.to_string()))
 }
 
 fn resolve_candidates_weather_data(
@@ -335,11 +326,9 @@ pub(crate) fn resolve_weather_for_candidates(
     target_end_date: Date,
     logger: &StderrLogger,
 ) -> Result<Value, WeatherPredictionError> {
-    let weather_location = crate::cultivation_plan_weather_load::load_weather_location(
-        &state.sqlite,
-        plan_id,
-    )
-    .map_err(|_| WeatherPredictionError::WeatherLocationRequired)?;
+    let weather_location =
+        crate::cultivation_plan_weather_load::load_weather_location(&state.sqlite, plan_id)
+            .map_err(|_| WeatherPredictionError::WeatherLocationRequired)?;
 
     let gateway = SqliteAdjustWeatherPredictionGateway::from_state(state);
     let service = gateway
@@ -367,21 +356,21 @@ mod tests {
 
     #[test]
     fn entry_schedule_target_end_defaults_to_next_year_december31() {
-        let end = parse_entry_schedule_target_end_date(date!(2026-06-15), None).unwrap();
-        assert_eq!(end, date!(2027-12-31));
+        let end = parse_entry_schedule_target_end_date(date!(2026 - 06 - 15), None).unwrap();
+        assert_eq!(end, date!(2027 - 12 - 31));
     }
 
     #[test]
     fn entry_schedule_target_end_parses_explicit_iso_date() {
-        let end =
-            parse_entry_schedule_target_end_date(date!(2026-06-15), Some("2028-03-31")).unwrap();
-        assert_eq!(end, date!(2028-03-31));
+        let end = parse_entry_schedule_target_end_date(date!(2026 - 06 - 15), Some("2028-03-31"))
+            .unwrap();
+        assert_eq!(end, date!(2028 - 03 - 31));
     }
 
     #[test]
     fn entry_schedule_target_end_rejects_invalid_iso_date() {
-        let err =
-            parse_entry_schedule_target_end_date(date!(2026-06-15), Some("not-a-date")).unwrap_err();
+        let err = parse_entry_schedule_target_end_date(date!(2026 - 06 - 15), Some("not-a-date"))
+            .unwrap_err();
         assert!(matches!(
             err,
             WeatherPredictionError::InsufficientPredictionData(_)
@@ -391,8 +380,8 @@ mod tests {
 
     #[test]
     fn entry_schedule_target_end_treats_blank_as_default() {
-        let end = parse_entry_schedule_target_end_date(date!(2026-01-01), Some("  ")).unwrap();
-        assert_eq!(end, date!(2027-12-31));
+        let end = parse_entry_schedule_target_end_date(date!(2026 - 01 - 01), Some("  ")).unwrap();
+        assert_eq!(end, date!(2027 - 12 - 31));
     }
 
     #[test]
@@ -406,13 +395,23 @@ mod tests {
             "prediction_end_date": "2027-12-31",
             "target_end_date": "2027-12-31"
         });
-        let location = WeatherLocation::new(28, 35.6895, 139.6917, Some(40.0), Some("Asia/Tokyo".into()));
+        let location =
+            WeatherLocation::new(28, 35.6895, 139.6917, Some(40.0), Some("Asia/Tokyo".into()));
 
         let prepared = prepare_candidates_weather_payload(payload, &location).unwrap();
 
-        assert_eq!(prepared.get("latitude").and_then(|v| v.as_f64()), Some(35.6895));
-        assert_eq!(prepared.get("longitude").and_then(|v| v.as_f64()), Some(139.6917));
-        assert_eq!(prepared.get("elevation").and_then(|v| v.as_f64()), Some(40.0));
+        assert_eq!(
+            prepared.get("latitude").and_then(|v| v.as_f64()),
+            Some(35.6895)
+        );
+        assert_eq!(
+            prepared.get("longitude").and_then(|v| v.as_f64()),
+            Some(139.6917)
+        );
+        assert_eq!(
+            prepared.get("elevation").and_then(|v| v.as_f64()),
+            Some(40.0)
+        );
         assert_eq!(
             prepared.get("timezone").and_then(|v| v.as_str()),
             Some("Asia/Tokyo")
@@ -476,11 +475,7 @@ mod tests {
     }
 
     impl WeatherPredictionService for MockEntrySchedulePredictionService {
-        fn get_existing_prediction(
-            &self,
-            _: Date,
-            _: &CultivationPlanWeather,
-        ) -> Option<Value> {
+        fn get_existing_prediction(&self, _: Date, _: &CultivationPlanWeather) -> Option<Value> {
             None
         }
 
@@ -525,21 +520,31 @@ mod tests {
     fn resolve_entry_schedule_weather_data_enriches_coordinate_less_cache_hit() {
         let location =
             WeatherLocation::new(28, 35.6895, 139.6917, Some(40.0), Some("Asia/Tokyo".into()));
-        let service = MockEntrySchedulePredictionService::cache_hit(coordinate_less_gcs_cache_payload());
+        let service =
+            MockEntrySchedulePredictionService::cache_hit(coordinate_less_gcs_cache_payload());
         let logger = StderrLogger;
 
         let prepared = resolve_entry_schedule_weather_data(
             &service,
             &location,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap();
 
         assert!(!service.predict_was_called());
-        assert_eq!(prepared.get("latitude").and_then(|v| v.as_f64()), Some(35.6895));
-        assert_eq!(prepared.get("longitude").and_then(|v| v.as_f64()), Some(139.6917));
-        assert_eq!(prepared.get("elevation").and_then(|v| v.as_f64()), Some(40.0));
+        assert_eq!(
+            prepared.get("latitude").and_then(|v| v.as_f64()),
+            Some(35.6895)
+        );
+        assert_eq!(
+            prepared.get("longitude").and_then(|v| v.as_f64()),
+            Some(139.6917)
+        );
+        assert_eq!(
+            prepared.get("elevation").and_then(|v| v.as_f64()),
+            Some(40.0)
+        );
         assert_eq!(
             prepared.get("timezone").and_then(|v| v.as_str()),
             Some("Asia/Tokyo")
@@ -558,14 +563,20 @@ mod tests {
         let prepared = resolve_entry_schedule_weather_data(
             &service,
             &location,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap();
 
         assert!(service.predict_was_called());
-        assert_eq!(prepared.get("latitude").and_then(|v| v.as_f64()), Some(35.6895));
-        assert_eq!(prepared.get("longitude").and_then(|v| v.as_f64()), Some(139.6917));
+        assert_eq!(
+            prepared.get("latitude").and_then(|v| v.as_f64()),
+            Some(35.6895)
+        );
+        assert_eq!(
+            prepared.get("longitude").and_then(|v| v.as_f64()),
+            Some(139.6917)
+        );
     }
 
     #[test]
@@ -577,7 +588,7 @@ mod tests {
         let err = resolve_entry_schedule_weather_data(
             &service,
             &location,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap_err();
@@ -599,7 +610,7 @@ mod tests {
         let err = resolve_entry_schedule_weather_data(
             &service,
             &location,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap_err();
@@ -653,11 +664,7 @@ mod tests {
     }
 
     impl WeatherPredictionService for MockCandidatesPredictionService {
-        fn get_existing_prediction(
-            &self,
-            _: Date,
-            _: &CultivationPlanWeather,
-        ) -> Option<Value> {
+        fn get_existing_prediction(&self, _: Date, _: &CultivationPlanWeather) -> Option<Value> {
             self.existing.clone()
         }
 
@@ -689,8 +696,8 @@ mod tests {
     fn sample_plan_weather() -> CultivationPlanWeather {
         CultivationPlanWeather::new(
             1,
-            Some(date!(2027-12-31)),
-            Some(date!(2027-12-31)),
+            Some(date!(2027 - 12 - 31)),
+            Some(date!(2027 - 12 - 31)),
             None,
         )
     }
@@ -708,14 +715,20 @@ mod tests {
             &service,
             &location,
             &plan_weather,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap();
 
         assert!(!service.predict_was_called());
-        assert_eq!(prepared.get("latitude").and_then(|v| v.as_f64()), Some(35.6895));
-        assert_eq!(prepared.get("longitude").and_then(|v| v.as_f64()), Some(139.6917));
+        assert_eq!(
+            prepared.get("latitude").and_then(|v| v.as_f64()),
+            Some(35.6895)
+        );
+        assert_eq!(
+            prepared.get("longitude").and_then(|v| v.as_f64()),
+            Some(139.6917)
+        );
         assert_eq!(prepared["data"].as_array().unwrap().len(), 2);
     }
 
@@ -732,14 +745,20 @@ mod tests {
             &service,
             &location,
             &plan_weather,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap();
 
         assert!(service.predict_was_called());
-        assert_eq!(prepared.get("latitude").and_then(|v| v.as_f64()), Some(35.6895));
-        assert_eq!(prepared.get("longitude").and_then(|v| v.as_f64()), Some(139.6917));
+        assert_eq!(
+            prepared.get("latitude").and_then(|v| v.as_f64()),
+            Some(35.6895)
+        );
+        assert_eq!(
+            prepared.get("longitude").and_then(|v| v.as_f64()),
+            Some(139.6917)
+        );
     }
 
     #[test]
@@ -753,7 +772,7 @@ mod tests {
             &service,
             &location,
             &plan_weather,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap_err();
@@ -763,7 +782,9 @@ mod tests {
             err,
             WeatherPredictionError::InsufficientPredictionData(_)
         ));
-        assert!(err.to_string().contains("predict_for_cultivation_plan failed"));
+        assert!(err
+            .to_string()
+            .contains("predict_for_cultivation_plan failed"));
     }
 
     #[test]
@@ -777,7 +798,7 @@ mod tests {
             &service,
             &location,
             &plan_weather,
-            date!(2027-12-31),
+            date!(2027 - 12 - 31),
             &logger,
         )
         .unwrap_err();
@@ -789,9 +810,7 @@ mod tests {
         assert!(err.to_string().contains("no data rows"));
     }
 
-    use agrr_domain::weather_data::dtos::{
-        PredictedWeatherMetadata, PredictedWeatherScope,
-    };
+    use agrr_domain::weather_data::dtos::{PredictedWeatherMetadata, PredictedWeatherScope};
     use agrr_domain::weather_data::gateways::{
         PredictedWeatherMetadataGateway, PredictedWeatherStoreGateway,
     };
@@ -931,7 +950,7 @@ mod tests {
 
         assert!(
             service
-                .get_existing_prediction(date!(2027-12-31), &plan_weather)
+                .get_existing_prediction(date!(2027 - 12 - 31), &plan_weather)
                 .is_none(),
             "metadata Err must not propagate from adjust prediction service"
         );
@@ -940,11 +959,11 @@ mod tests {
     // Locks docs/spec-defects/06 H10 (adjust path): cached payload read errors become `None` (cache miss).
     #[test]
     fn prediction_service_get_existing_prediction_returns_none_when_store_read_errors() {
-        let target = date!(2027-12-31);
+        let target = date!(2027 - 12 - 31);
         let metadata = PredictedWeatherMetadata {
             scope: PredictedWeatherScope::Location,
             scope_id: 1,
-            prediction_start_date: date!(2026-01-01),
+            prediction_start_date: date!(2026 - 01 - 01),
             prediction_end_date: target,
             target_end_date: target,
             data_end_date: target,
@@ -987,10 +1006,9 @@ mod tests {
 
         assert!(
             service
-                .get_existing_location_prediction(date!(2027-12-31))
+                .get_existing_location_prediction(date!(2027 - 12 - 31))
                 .is_none(),
             "metadata Err must not propagate from adjust prediction service"
         );
     }
-
 }

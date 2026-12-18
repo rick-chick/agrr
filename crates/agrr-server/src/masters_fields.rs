@@ -1,7 +1,7 @@
 //! Masters fields API — nested under farms and `/api/v1/masters/fields/:id`
 
-use crate::masters_json::field_to_json;
 use crate::masters_auth::MastersUserId;
+use crate::masters_json::field_to_json;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{FieldSqliteGateway, UserLookupSqliteGateway};
 use agrr_domain::field::dtos::{FieldCreateInput, FieldDetailInput, FieldUpdateInput};
@@ -57,22 +57,26 @@ async fn list_fields(
     auth: MastersUserId,
     Path(farm_id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FieldSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = ListPresenter { body: None };
-    let mut interactor =
-        FieldListInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
-    interactor.call(farm_id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FieldSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = ListPresenter { body: None };
+        let mut interactor =
+            FieldListInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
+        interactor.call(farm_id).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(fields)) => Ok(Json(json!(
-            fields.iter().map(|f| field_to_json(f)).collect::<Vec<_>>()
-        ))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(fields)) => Ok(Json(json!(fields
+                .iter()
+                .map(|f| field_to_json(f))
+                .collect::<Vec<_>>()))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn create_field(
@@ -81,30 +85,33 @@ async fn create_field(
     Path(farm_id): Path<i64>,
     Json(payload): Json<FieldBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    if payload.field.name.as_deref().unwrap_or("").is_empty() {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": ["name is required"]})),
-        ));
-    }
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FieldSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = CreatePresenter { body: None };
-    let mut interactor =
-        FieldCreateInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
-    let mut input = FieldCreateInput::new(payload.field.name.clone().unwrap(), farm_id);
-    input.area = payload.field.area;
-    input.daily_fixed_cost = payload.field.daily_fixed_cost;
-    input.region = payload.field.region.clone();
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        if payload.field.name.as_deref().unwrap_or("").is_empty() {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": ["name is required"]})),
+            ));
+        }
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FieldSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = CreatePresenter { body: None };
+        let mut interactor =
+            FieldCreateInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
+        let mut input = FieldCreateInput::new(payload.field.name.clone().unwrap(), farm_id);
+        input.area = payload.field.area;
+        input.daily_fixed_cost = payload.field.daily_fixed_cost;
+        input.region = payload.field.region.clone();
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(field_to_json(&entity)))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(field_to_json(&entity)))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn show_field(
@@ -112,21 +119,24 @@ async fn show_field(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FieldSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = DetailPresenter { body: None };
-    let mut interactor =
-        FieldDetailInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
-    let input = FieldDetailInput::new(id);
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FieldSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = DetailPresenter { body: None };
+        let mut interactor =
+            FieldDetailInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
+        let input = FieldDetailInput::new(id);
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(field_to_json(&entity))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(field_to_json(&entity))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn update_field(
@@ -135,27 +145,30 @@ async fn update_field(
     Path(id): Path<i64>,
     Json(payload): Json<FieldBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FieldSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = UpdatePresenter { body: None };
-    let mut interactor =
-        FieldUpdateInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
-    let input = FieldUpdateInput {
-        id,
-        name: payload.field.name.clone(),
-        area: payload.field.area,
-        daily_fixed_cost: payload.field.daily_fixed_cost,
-        region: payload.field.region.clone(),
-    };
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FieldSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = UpdatePresenter { body: None };
+        let mut interactor =
+            FieldUpdateInteractor::new(&mut presenter, user_id, &gateway, &user_lookup);
+        let input = FieldUpdateInput {
+            id,
+            name: payload.field.name.clone(),
+            area: payload.field.area,
+            daily_fixed_cost: payload.field.daily_fixed_cost,
+            region: payload.field.region.clone(),
+        };
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(field_to_json(&entity))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(field_to_json(&entity))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn destroy_field(
@@ -164,26 +177,29 @@ async fn destroy_field(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FieldSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut presenter = DestroyPresenter { body: None };
-    let mut interactor = FieldDestroyInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor.call(id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FieldSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut presenter = DestroyPresenter { body: None };
+        let mut interactor = FieldDestroyInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(id).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(undo)) => Ok(Json(undo)),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(undo)) => Ok(Json(undo)),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 struct ListPresenter {
@@ -249,9 +265,15 @@ struct DestroyPresenter {
 impl FieldDestroyOutputPort for DestroyPresenter {
     fn on_success(&mut self, output: agrr_domain::field::dtos::FieldDestroyOutput) {
         let undo = &output.undo;
-        let undo_token = undo.get("undo_token").and_then(|v| v.as_str()).unwrap_or("");
+        let undo_token = undo
+            .get("undo_token")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let metadata = undo.get("metadata").cloned().unwrap_or(json!({}));
-        let farm_id = metadata.get("farm_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let farm_id = metadata
+            .get("farm_id")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
         let origin = std::env::var("FRONTEND_URL")
             .unwrap_or_else(|_| "http://localhost:4200".into())
             .split(',')
@@ -316,7 +338,10 @@ fn create_failure(error: CreateFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["fields.flash.no_permission"]}),
         ),
-        CreateFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        CreateFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
     }
 }
 
@@ -326,7 +351,10 @@ fn update_failure(error: UpdateFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["fields.flash.no_permission"]}),
         ),
-        UpdateFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        UpdateFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
     }
 }
 
@@ -405,18 +433,19 @@ mod tests {
 
     #[test]
     fn detail_failure_maps_field_not_found_to_404() {
-        let (status, body) = detail_failure(DetailFailure::FieldDetail(
-            FieldDetailFailure::new("Field not found", Some(1)),
-        ));
+        let (status, body) = detail_failure(DetailFailure::FieldDetail(FieldDetailFailure::new(
+            "Field not found",
+            Some(1),
+        )));
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["errors"][0], "Field not found");
     }
 
     #[test]
     fn detail_failure_maps_other_field_detail_to_422() {
-        let (status, body) = detail_failure(DetailFailure::FieldDetail(
-            FieldDetailFailure::new("stale", None),
-        ));
+        let (status, body) = detail_failure(DetailFailure::FieldDetail(FieldDetailFailure::new(
+            "stale", None,
+        )));
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["errors"][0], "stale");
     }

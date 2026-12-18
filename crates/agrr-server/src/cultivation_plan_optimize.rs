@@ -9,6 +9,7 @@
 //! `predict_for_cultivation_plan` は `run_weather_prediction_step`（Rails `WeatherPredictionJob`）で先行実行。
 
 use crate::adapters::{NoopLogger, SystemClock};
+use crate::adjust_weather_prediction::SqliteAdjustWeatherPredictionGateway;
 use crate::optimization_chain_phase::advance_phase;
 use crate::state::AppState;
 use agrr_adapters_agrr::PlanAllocationAllocateAgrrDaemonGateway;
@@ -19,7 +20,6 @@ use agrr_adapters_sqlite::{
 use agrr_domain::cultivation_plan::dtos::CultivationPlanPhaseName;
 use agrr_domain::cultivation_plan::interactors::CultivationPlanOptimizeInteractor;
 use agrr_domain::cultivation_plan::ports::CultivationPlanOptimizeAdvancePhasePort;
-use crate::adjust_weather_prediction::SqliteAdjustWeatherPredictionGateway;
 
 struct ChainOptimizeAdvance<'a> {
     state: &'a AppState,
@@ -77,8 +77,5 @@ pub fn run_cultivation_plan_optimize_interactor(
         &clock,
     );
 
-    interactor
-        .call()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    interactor.call().map(|_| ()).map_err(|e| e.to_string())
 }

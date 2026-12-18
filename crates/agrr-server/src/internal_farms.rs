@@ -48,79 +48,98 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn ensure_internal_env() -> Result<(), (StatusCode, Json<Value>)> {
+fn ensure_internal_env() -> Result<(), (StatusCode, Json<Value>)> {
     if runtime_env::dev_environment_allowed() {
         Ok(())
     } else {
         let translator = PassthroughTranslator;
         let message = translator.t("api.errors.common.env_only", &Default::default());
-        Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({ "errors": [message]})),
-        ))
+        Err((StatusCode::FORBIDDEN, Json(json!({ "errors": [message]}))))
     }
 }
 
 async fn fetch_weather_data(
     State(state): State<AppState>,
     Path(farm_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(resp) = ensure_internal_env().await {
-        return resp.into_response();
-    }
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        if let Err(resp) = ensure_internal_env() {
+            return resp.into_response();
+        }
 
-    let pool = state.sqlite.clone();
-    let gateway = InternalWeatherFetchStartSqliteGateway::new(pool, state.weather_data.as_ref());
-    let start_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
-    let translator = PassthroughTranslator;
-    let clock = SystemClock;
-    let today = clock.today();
-    let mut presenter = FetchStartPresenter::default();
-    let mut interactor = InternalWeatherFetchStartInteractor::new(
-        &mut presenter,
-        &gateway,
-        &translator,
-        &start_fetch,
-        today,
-    );
-    interactor.call(InternalWeatherFetchStartInput { farm_id });
-    presenter.into_response()
+        let pool = state.sqlite.clone();
+        let gateway =
+            InternalWeatherFetchStartSqliteGateway::new(pool, state.weather_data.as_ref());
+        let start_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
+        let translator = PassthroughTranslator;
+        let clock = SystemClock;
+        let today = clock.today();
+        let mut presenter = FetchStartPresenter::default();
+        let mut interactor = InternalWeatherFetchStartInteractor::new(
+            &mut presenter,
+            &gateway,
+            &translator,
+            &start_fetch,
+            today,
+        );
+        interactor.call(InternalWeatherFetchStartInput { farm_id });
+        presenter.into_response()
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 async fn weather_status(
     State(state): State<AppState>,
     Path(farm_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(resp) = ensure_internal_env().await {
-        return resp.into_response();
-    }
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        if let Err(resp) = ensure_internal_env() {
+            return resp.into_response();
+        }
 
-    let pool = state.sqlite.clone();
-    let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, state.weather_data.as_ref());
-    let translator = PassthroughTranslator;
-    let mut presenter = WeatherStatusPresenter::default();
-    let mut interactor =
-        InternalFarmWeatherStatusInteractor::new(&mut presenter, &gateway, &translator);
-    interactor.call(InternalFarmWeatherReadInput { farm_id });
-    presenter.into_response()
+        let pool = state.sqlite.clone();
+        let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, state.weather_data.as_ref());
+        let translator = PassthroughTranslator;
+        let mut presenter = WeatherStatusPresenter::default();
+        let mut interactor =
+            InternalFarmWeatherStatusInteractor::new(&mut presenter, &gateway, &translator);
+        interactor.call(InternalFarmWeatherReadInput { farm_id });
+        presenter.into_response()
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 async fn get_weather_data(
     State(state): State<AppState>,
     Path(farm_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(resp) = ensure_internal_env().await {
-        return resp.into_response();
-    }
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        if let Err(resp) = ensure_internal_env() {
+            return resp.into_response();
+        }
 
-    let pool = state.sqlite.clone();
-    let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, state.weather_data.as_ref());
-    let translator = PassthroughTranslator;
-    let mut presenter = WeatherDataListPresenter::default();
-    let mut interactor =
-        InternalFarmWeatherDataListInteractor::new(&mut presenter, &gateway, &translator);
-    interactor.call(InternalFarmWeatherReadInput { farm_id });
-    presenter.into_response()
+        let pool = state.sqlite.clone();
+        let gateway = InternalFarmWeatherReadSqliteGateway::new(pool, state.weather_data.as_ref());
+        let translator = PassthroughTranslator;
+        let mut presenter = WeatherDataListPresenter::default();
+        let mut interactor =
+            InternalFarmWeatherDataListInteractor::new(&mut presenter, &gateway, &translator);
+        interactor.call(InternalFarmWeatherReadInput { farm_id });
+        presenter.into_response()
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 #[derive(Default)]
@@ -199,9 +218,7 @@ impl InternalFarmWeatherStatusOutputPort for WeatherStatusPresenter {
     fn on_failure(&mut self, dto: InternalFarmWeatherFetchFailure) {
         let status = match dto.http_status {
             InternalFarmWeatherHttpStatus::NotFound => StatusCode::NOT_FOUND,
-            InternalFarmWeatherHttpStatus::InternalServerError => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            InternalFarmWeatherHttpStatus::InternalServerError => StatusCode::INTERNAL_SERVER_ERROR,
         };
         self.body = Some((status, json!({ "errors": [dto.message]})));
     }
@@ -242,9 +259,7 @@ impl InternalFarmWeatherDataListOutputPort for WeatherDataListPresenter {
     fn on_failure(&mut self, dto: InternalFarmWeatherFetchFailure) {
         let status = match dto.http_status {
             InternalFarmWeatherHttpStatus::NotFound => StatusCode::NOT_FOUND,
-            InternalFarmWeatherHttpStatus::InternalServerError => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            InternalFarmWeatherHttpStatus::InternalServerError => StatusCode::INTERNAL_SERVER_ERROR,
         };
         self.body = Some((status, json!({ "errors": [dto.message]})));
     }

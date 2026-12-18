@@ -1,9 +1,9 @@
 //! `GET /api/v1/plans/:id/weather_reschedule_proposals` and preview dry-run.
 
-use crate::adjust_weather_prediction::SqliteAdjustWeatherPredictionGateway;
 use crate::adapters::{
     NoopOptimizationEventsGateway, PassthroughTranslator, StderrLogger, SystemClock,
 };
+use crate::adjust_weather_prediction::SqliteAdjustWeatherPredictionGateway;
 use crate::plan_allocation_adjust_debug_dump::plan_allocation_adjust_debug_dump;
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
@@ -15,7 +15,8 @@ use agrr_adapters_sqlite::{
     WeatherRescheduleProposalReadSqliteGateway,
 };
 use agrr_domain::cultivation_plan::dtos::{
-    PlanAllocationAdjustFailure, WeatherRescheduleProposalPreviewRead, WeatherRescheduleProposalRead,
+    PlanAllocationAdjustFailure, WeatherRescheduleProposalPreviewRead,
+    WeatherRescheduleProposalRead,
 };
 use agrr_domain::cultivation_plan::interactors::{
     WeatherRescheduleProposalPreviewInteractor, WeatherRescheduleProposalsListInteractor,
@@ -112,66 +113,69 @@ async fn list_weather_reschedule_proposals(
     jar: CookieJar,
     Path(plan_id): Path<i64>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let read_gateway = WeatherRescheduleProposalReadSqliteGateway::new(
-        pool.clone(),
-        state.predicted_weather.store.clone(),
-    );
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let read_gateway = WeatherRescheduleProposalReadSqliteGateway::new(
+            pool.clone(),
+            state.predicted_weather.store.clone(),
+        );
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
 
-    let mut presenter = ListPresenter { body: None };
+        let mut presenter = ListPresenter { body: None };
 
-    let mut interactor = WeatherRescheduleProposalsListInteractor::new(
-        &mut presenter,
-        user_id,
-        plan_id,
-        &plan_gateway,
-        &read_gateway,
-        &user_lookup,
-        &scope_gateway,
-    );
+        let mut interactor = WeatherRescheduleProposalsListInteractor::new(
+            &mut presenter,
+            user_id,
+            plan_id,
+            &plan_gateway,
+            &read_gateway,
+            &user_lookup,
+            &scope_gateway,
+        );
 
-    match interactor.call() {
-        Ok(()) => {
-            let Some(proposals) = presenter.body else {
-                tracing::error!("weather_reschedule_proposals list: presenter missing on_success");
-                return Err((
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"errors": ["internal_error"]})),
-                ));
-            };
-            match proposals_to_json(proposals) {
-                Ok(json) => Ok(Json(json)),
-                Err(err) => {
-                    tracing::error!("weather_reschedule_proposals list serialize failed: {err}");
-                    Err((
+        match interactor.call() {
+            Ok(()) => {
+                let Some(proposals) = presenter.body else {
+                    tracing::error!(
+                        "weather_reschedule_proposals list: presenter missing on_success"
+                    );
+                    return Err((
                         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                         Json(json!({"errors": ["internal_error"]})),
-                    ))
+                    ));
+                };
+                match proposals_to_json(proposals) {
+                    Ok(json) => Ok(Json(json)),
+                    Err(err) => {
+                        tracing::error!(
+                            "weather_reschedule_proposals list serialize failed: {err}"
+                        );
+                        Err((
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"errors": ["internal_error"]})),
+                        ))
+                    }
                 }
             }
+            Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                Json(json!({"errors": ["not_found"]})),
+            )),
+            Err(err) => {
+                tracing::error!("weather_reschedule_proposals list failed: {err}");
+                Err((
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                ))
+            }
         }
-        Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(json!({"errors": ["not_found"]})),
-        )),
-        Err(err) => {
-            tracing::error!("weather_reschedule_proposals list failed: {err}");
-            Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            ))
-        }
-    }
+    })
+    .await
 }
 
 async fn preview_weather_reschedule_proposal(
@@ -179,97 +183,98 @@ async fn preview_weather_reschedule_proposal(
     jar: CookieJar,
     Path((plan_id, proposal_id)): Path<(i64, String)>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let read_gateway = WeatherRescheduleProposalReadSqliteGateway::new(
-        pool.clone(),
-        state.predicted_weather.store.clone(),
-    );
-    let adjust_read_gateway = PlanAllocationAdjustReadSqliteGateway::new(
-        pool.clone(),
-        state.weather_data.clone(),
-        state.predicted_weather.metadata.clone(),
-    );
-    let adjust_gateway = PlanAllocationAdjustAgrrDaemonGateway::from_env();
-    let weather_prediction_gateway = SqliteAdjustWeatherPredictionGateway::from_state(&state);
-    let events = NoopOptimizationEventsGateway;
-    let logger = StderrLogger;
-    let translator = PassthroughTranslator;
-    let clock = SystemClock;
-    let debug_dump = plan_allocation_adjust_debug_dump(&clock, &logger);
-    let rule_seed = format!(
-        "{:08x}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos() as u32
-    );
-    let sync_gateway = FieldCultivationSyncSqliteGateway::new(pool.clone());
-    let sync_read = FieldCultivationSyncPlanReadSqliteGateway::new(pool.clone());
-    let mut field_cultivation_sync =
-        FieldCultivationSyncInteractor::new(&sync_gateway, &sync_read, &logger);
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let read_gateway = WeatherRescheduleProposalReadSqliteGateway::new(
+            pool.clone(),
+            state.predicted_weather.store.clone(),
+        );
+        let adjust_read_gateway = PlanAllocationAdjustReadSqliteGateway::new(
+            pool.clone(),
+            state.weather_data.clone(),
+            state.predicted_weather.metadata.clone(),
+        );
+        let adjust_gateway = PlanAllocationAdjustAgrrDaemonGateway::from_env();
+        let weather_prediction_gateway = SqliteAdjustWeatherPredictionGateway::from_state(&state);
+        let events = NoopOptimizationEventsGateway;
+        let logger = StderrLogger;
+        let translator = PassthroughTranslator;
+        let clock = SystemClock;
+        let debug_dump = plan_allocation_adjust_debug_dump(&clock, &logger);
+        let rule_seed = format!(
+            "{:08x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u32
+        );
+        let sync_gateway = FieldCultivationSyncSqliteGateway::new(pool.clone());
+        let sync_read = FieldCultivationSyncPlanReadSqliteGateway::new(pool.clone());
+        let mut field_cultivation_sync =
+            FieldCultivationSyncInteractor::new(&sync_gateway, &sync_read, &logger);
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
 
-    let mut presenter = PreviewPresenter { body: None };
-    let mut interactor = WeatherRescheduleProposalPreviewInteractor::new(
-        &mut presenter,
-        &logger,
-        &translator,
-        &clock,
-        user_id,
-        plan_id,
-        proposal_id,
-        &plan_gateway,
-        &read_gateway,
-        &adjust_read_gateway,
-        &adjust_gateway,
-        &events,
-        &debug_dump,
-        &weather_prediction_gateway,
-        &mut field_cultivation_sync,
-        &rule_seed,
-        &user_lookup,
-        &scope_gateway,
-    );
+        let mut presenter = PreviewPresenter { body: None };
+        let mut interactor = WeatherRescheduleProposalPreviewInteractor::new(
+            &mut presenter,
+            &logger,
+            &translator,
+            &clock,
+            user_id,
+            plan_id,
+            proposal_id,
+            &plan_gateway,
+            &read_gateway,
+            &adjust_read_gateway,
+            &adjust_gateway,
+            &events,
+            &debug_dump,
+            &weather_prediction_gateway,
+            &mut field_cultivation_sync,
+            &rule_seed,
+            &user_lookup,
+            &scope_gateway,
+        );
 
-    match interactor.call() {
-        Ok(()) => match presenter.body {
-            Some(PreviewOutcome::Success(preview)) => match preview_to_json(preview) {
-                Ok(json) => Ok(Json(json)),
-                Err(err) => {
-                    tracing::error!("weather_reschedule_proposals preview serialize failed: {err}");
-                    Err((
-                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"errors": ["internal_error"]})),
-                    ))
-                }
+        match interactor.call() {
+            Ok(()) => match presenter.body {
+                Some(PreviewOutcome::Success(preview)) => match preview_to_json(preview) {
+                    Ok(json) => Ok(Json(json)),
+                    Err(err) => {
+                        tracing::error!(
+                            "weather_reschedule_proposals preview serialize failed: {err}"
+                        );
+                        Err((
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"errors": ["internal_error"]})),
+                        ))
+                    }
+                },
+                Some(PreviewOutcome::Failure(payload)) => Err((payload.status, Json(payload.body))),
+                None => Err((
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                )),
             },
-            Some(PreviewOutcome::Failure(payload)) => Err((payload.status, Json(payload.body))),
-            None => Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
+            Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                Json(json!({"errors": ["not_found"]})),
             )),
-        },
-        Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(json!({"errors": ["not_found"]})),
-        )),
-        Err(err) => {
-            tracing::error!("weather_reschedule_proposals preview failed: {err}");
-            Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            ))
+            Err(err) => {
+                tracing::error!("weather_reschedule_proposals preview failed: {err}");
+                Err((
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                ))
+            }
         }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -298,7 +303,11 @@ mod tests {
             moves: vec![json!({ "field_id": 1 })],
         }];
         let json = proposals_to_json(proposals).expect("serialize proposals");
-        let first = json.as_array().expect("array").first().expect("one proposal");
+        let first = json
+            .as_array()
+            .expect("array")
+            .first()
+            .expect("one proposal");
         assert_eq!(first["id"], "prop-1");
         assert_eq!(first["severity"], "high");
         assert_eq!(first["trigger_type"], "frost_forecast");

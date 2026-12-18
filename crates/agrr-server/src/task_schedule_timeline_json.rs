@@ -153,10 +153,9 @@ impl TimelineJsonPresenter {
             }
             for item in &schedule.items {
                 let serialized = self.serialize_item(item, category, field.field_cultivation_id);
-                let scheduled_date = item
-                    .scheduled_date
-                    .as_deref()
-                    .and_then(|s| Date::parse(s, &time::format_description::well_known::Iso8601::DATE).ok());
+                let scheduled_date = item.scheduled_date.as_deref().and_then(|s| {
+                    Date::parse(s, &time::format_description::well_known::Iso8601::DATE).ok()
+                });
                 if scheduled_date.is_none() {
                     categorized
                         .get_mut("unscheduled")
@@ -185,17 +184,15 @@ impl TimelineJsonPresenter {
         }
 
         if !self.is_plan_scope()
-            && categorized.values().all(|v| v.as_array().map(|a| a.is_empty()).unwrap_or(true))
+            && categorized
+                .values()
+                .all(|v| v.as_array().map(|a| a.is_empty()).unwrap_or(true))
             && !field.schedules.is_empty()
         {
             return None;
         }
 
-        let task_options: Vec<Value> = field
-            .task_options
-            .iter()
-            .map(task_option_payload)
-            .collect();
+        let task_options: Vec<Value> = field.task_options.iter().map(task_option_payload).collect();
 
         let mut field_info = json!({
             "id": field.id,
@@ -222,11 +219,7 @@ impl TimelineJsonPresenter {
     ) -> Value {
         let status = item.status.as_str();
         let plan_vs_actual = PlanVsActualMapper::item_read(item, category);
-        let work_records: Vec<Value> = item
-            .work_records
-            .iter()
-            .map(work_record_payload)
-            .collect();
+        let work_records: Vec<Value> = item.work_records.iter().map(work_record_payload).collect();
         let mut payload = json!({
             "item_id": item.id,
             "name": item.name,
@@ -462,7 +455,9 @@ fn initial_week_start(timeline: &TaskScheduleTimeline, week_start_param: Option<
     }
     let today_week = beginning_of_week(today);
     let upcoming = counts.keys().filter(|d| **d >= today_week).min().copied();
-    let target = upcoming.or_else(|| counts.keys().min().copied()).unwrap_or(today);
+    let target = upcoming
+        .or_else(|| counts.keys().min().copied())
+        .unwrap_or(today);
     beginning_of_week(target)
 }
 
@@ -505,7 +500,10 @@ fn minimap_range(
     }
     let start = start_candidates.into_iter().min().unwrap_or(today);
     let end = end_candidates.into_iter().max().unwrap_or(today);
-    (beginning_of_week(start), beginning_of_week(end) + Duration::days(WEEK_LENGTH_DAYS))
+    (
+        beginning_of_week(start),
+        beginning_of_week(end) + Duration::days(WEEK_LENGTH_DAYS),
+    )
 }
 
 #[cfg(test)]
@@ -583,9 +581,7 @@ mod tests {
             farm_display_name: "Farm".into(),
             total_area: 50.0,
             task_schedule_sync_state: "failed".into(),
-            task_schedule_sync_error: Some(
-                "plans.task_schedules.sync_errors.generic".into(),
-            ),
+            task_schedule_sync_error: Some("plans.task_schedules.sync_errors.generic".into()),
             task_schedule_sync_error_crop_id: None,
         }
     }
@@ -773,12 +769,22 @@ mod tests {
         );
         let fields = body["fields"].as_array().expect("fields");
         assert_eq!(1, fields.len());
-        assert_eq!("2026-05-01", fields[0]["cultivation_start_date"].as_str().unwrap());
-        assert_eq!("2026-09-30", fields[0]["cultivation_end_date"].as_str().unwrap());
+        assert_eq!(
+            "2026-05-01",
+            fields[0]["cultivation_start_date"].as_str().unwrap()
+        );
+        assert_eq!(
+            "2026-09-30",
+            fields[0]["cultivation_end_date"].as_str().unwrap()
+        );
         let general = fields[0]["schedules"]["general"]
             .as_array()
             .expect("general");
-        assert_eq!(1, general.len(), "plan scope should include out-of-week item");
+        assert_eq!(
+            1,
+            general.len(),
+            "plan scope should include out-of-week item"
+        );
         assert_eq!(1001, general[0]["item_id"].as_i64().unwrap());
     }
 
@@ -808,7 +814,10 @@ mod tests {
             },
         );
         let fields = body["fields"].as_array().expect("fields");
-        assert!(fields.is_empty(), "week scope should hide field with only out-of-week schedules");
+        assert!(
+            fields.is_empty(),
+            "week scope should hide field with only out-of-week schedules"
+        );
     }
 
     #[test]
@@ -856,7 +865,10 @@ mod tests {
             .as_array()
             .expect("pest_control bucket");
         assert_eq!(1, pest_control.len());
-        assert_eq!("preventive_spray", pest_control[0]["task_type"].as_str().unwrap());
+        assert_eq!(
+            "preventive_spray",
+            pest_control[0]["task_type"].as_str().unwrap()
+        );
     }
 
     #[test]
@@ -922,6 +934,9 @@ mod tests {
             .expect("pest_control");
         assert!(general.is_empty());
         assert_eq!(1, pest_control.len());
-        assert_eq!("curative_spray", pest_control[0]["task_type"].as_str().unwrap());
+        assert_eq!(
+            "curative_spray",
+            pest_control[0]["task_type"].as_str().unwrap()
+        );
     }
 }

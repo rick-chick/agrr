@@ -12,12 +12,12 @@
 
 use crate::jobs::JobStep;
 use crate::optimization_chain_phase::run_guarded_optimization_step;
-use agrr_domain::cultivation_plan::policies::optimization_chain_orchestration_progress_policy::OptimizationChainOrchestrationStep;
 use crate::optimization_chain_run::{
     new_bootstrap_slot, plan_exists_in_db, run_bootstrap_step_sync, run_fetch_weather_step,
     run_optimization_step, run_plan_finalize_step, run_weather_prediction_step, BootstrapData,
 };
 use crate::state::AppState;
+use agrr_domain::cultivation_plan::policies::optimization_chain_orchestration_progress_policy::OptimizationChainOrchestrationStep;
 #[cfg(test)]
 use std::sync::Arc;
 use tracing::{error, info};
@@ -28,7 +28,11 @@ use tracing::{error, info};
 /// inside the async `bootstrap` step.
 ///
 /// Returns `true` when the chain was enqueued; `false` when the plan row is missing.
-pub fn enqueue_private_plan_optimization_chain(plan_id: i64, channel: &str, state: &AppState) -> bool {
+pub fn enqueue_private_plan_optimization_chain(
+    plan_id: i64,
+    channel: &str,
+    state: &AppState,
+) -> bool {
     let channel = channel.to_string();
     let hub = state.cable_hub.clone();
     let pool = state.sqlite.clone();
@@ -185,7 +189,10 @@ pub fn enqueue_private_plan_weather_prep_chain(
     }
 
     let Some(chain_guard) = state.plan_optimization_chain_locks.try_acquire(plan_id) else {
-        info!(plan_id, "weather prep chain: optimization chain already running for plan");
+        info!(
+            plan_id,
+            "weather prep chain: optimization chain already running for plan"
+        );
         return false;
     };
 
@@ -259,7 +266,9 @@ fn bootstrap_data(slot: &crate::optimization_chain_run::BootstrapSlot) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{test_app_state, test_pool_with_plan, test_pool_without_optimization_phase_column};
+    use crate::test_support::{
+        test_app_state, test_pool_with_plan, test_pool_without_optimization_phase_column,
+    };
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -371,7 +380,8 @@ mod tests {
         ));
 
         assert!(
-            wait_until(Duration::from_secs(2), || plan_status(&pool, 1) != "optimizing"),
+            wait_until(Duration::from_secs(2), || plan_status(&pool, 1)
+                != "optimizing"),
             "bootstrap must not reach optimizing without phase columns"
         );
         assert_eq!(

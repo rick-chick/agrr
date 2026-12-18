@@ -18,10 +18,7 @@ use axum::{
 use serde_json::{json, Value};
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route(
-        "/api/v1/masters/crops/{crop_id}/pesticides",
-        get(index),
-    )
+    Router::new().route("/api/v1/masters/crops/{crop_id}/pesticides", get(index))
 }
 
 fn pesticide_json(e: &PesticideEntity) -> Value {
@@ -45,48 +42,46 @@ async fn index(
     auth: MastersUserId,
     Path(crop_id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    load_user_non_reference_crop(&state, user_id, crop_id).await?;
-    let pool = state.sqlite.clone();
-    let pesticide_gateway = PesticideSqliteGateway::new(pool.clone());
-    let crop_gateway = PesticideCropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    struct Port {
-        body: Option<Result<Json<Value>, (StatusCode, Json<Value>)>>,
-    }
-    impl MastersCropPesticidesIndexOutputPort for Port {
-        fn on_success(&mut self, pesticides: Vec<PesticideEntity>) {
-            let payload: Vec<_> = pesticides.iter().map(pesticide_json).collect();
-            self.body = Some(Ok(Json(json!(payload))));
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        load_user_non_reference_crop(&state, user_id, crop_id)?;
+        let pool = state.sqlite.clone();
+        let pesticide_gateway = PesticideSqliteGateway::new(pool.clone());
+        let crop_gateway = PesticideCropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        struct Port {
+            body: Option<Result<Json<Value>, (StatusCode, Json<Value>)>>,
         }
-        fn on_not_found(&mut self) {
-            let (status, body) = crop_pesticides_index_crop_not_found();
-            self.body = Some(Err((status, Json(body))));
+        impl MastersCropPesticidesIndexOutputPort for Port {
+            fn on_success(&mut self, pesticides: Vec<PesticideEntity>) {
+                let payload: Vec<_> = pesticides.iter().map(pesticide_json).collect();
+                self.body = Some(Ok(Json(json!(payload))));
+            }
+            fn on_not_found(&mut self) {
+                let (status, body) = crop_pesticides_index_crop_not_found();
+                self.body = Some(Err((status, Json(body))));
+            }
         }
-    }
-    let mut port = Port { body: None };
-    let mut interactor = MastersCropPesticidesIndexInteractor::new(
-        &mut port,
-        user_id,
-        &user_lookup,
-        &pesticide_gateway,
-        &crop_gateway,
-    );
-    interactor
-        .call(crop_id)
-        .map_err(|_| internal_error())?;
-    match port.body {
-        Some(Ok(json)) => Ok(json),
-        Some(Err(e)) => Err(e),
-        None => Err(internal_error()),
-    }
+        let mut port = Port { body: None };
+        let mut interactor = MastersCropPesticidesIndexInteractor::new(
+            &mut port,
+            user_id,
+            &user_lookup,
+            &pesticide_gateway,
+            &crop_gateway,
+        );
+        interactor.call(crop_id).map_err(|_| internal_error())?;
+        match port.body {
+            Some(Ok(json)) => Ok(json),
+            Some(Err(e)) => Err(e),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 fn crop_pesticides_index_crop_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["Crop not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["Crop not found"]}))
 }
 
 #[cfg(test)]

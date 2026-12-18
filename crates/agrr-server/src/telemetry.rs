@@ -60,10 +60,7 @@ pub fn init() {
             .try_init();
         let _ = TRACE_ID_HEX.set(trace_id_from_otel_span);
     } else {
-        let _ = Registry::default()
-            .with(filter)
-            .with(fmt_layer)
-            .try_init();
+        let _ = Registry::default().with(filter).with(fmt_layer).try_init();
         let _ = TRACE_ID_HEX.set(trace_id_from_tracing_span);
     }
 }
@@ -87,10 +84,7 @@ fn build_tracer_provider() -> TracerProvider {
 
 /// Hex trace id for the active span, if any.
 pub fn current_trace_id_hex() -> Option<String> {
-    TRACE_ID_HEX
-        .get()
-        .map(|f| f())
-        .unwrap_or(None)
+    TRACE_ID_HEX.get().map(|f| f()).unwrap_or(None)
 }
 
 fn trace_id_from_otel_span() -> Option<String> {
@@ -129,12 +123,7 @@ pub fn optimization_chain_span(plan_id: i64, channel: &str) -> tracing::Span {
 
 /// Run a chain step inside a linked child span.
 pub fn optimization_step_span(plan_id: i64, step: &'static str) -> tracing::Span {
-    tracing::info_span!(
-        "optimization_chain_step",
-        plan_id,
-        step,
-        otel.name = step,
-    )
+    tracing::info_span!("optimization_chain_step", plan_id, step, otel.name = step,)
 }
 
 #[cfg(test)]

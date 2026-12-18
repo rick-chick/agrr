@@ -9,12 +9,7 @@ use agrr_domain::deletion_undo::dtos::{DeletionUndoRestoreInput, DeletionUndoRes
 use agrr_domain::deletion_undo::interactors::DeletionUndoRestoreInteractor;
 use agrr_domain::deletion_undo::ports::DeletionUndoRestoreOutputPort;
 use agrr_domain::shared::dtos::Error;
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::post,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -69,25 +64,31 @@ async fn restore(
     State(state): State<AppState>,
     Json(body): Json<RestoreBody>,
 ) -> (StatusCode, Json<Value>) {
-    let gateway = DeletionUndoSqliteGateway::new(state.sqlite.clone());
-    let clock = SystemClock;
-    let mut presenter = RestorePresenter {
-        status: StatusCode::INTERNAL_SERVER_ERROR,
-        body: json!({"status": "error", "errors": ["no response"]}),
-    };
-    let undo_token = body.undo_token.clone();
-    let input = DeletionUndoRestoreInput::new(body.undo_token);
-    let mut interactor =
-        DeletionUndoRestoreInteractor::new(&mut presenter, &gateway, &clock);
-    interactor.call(input);
+    match crate::blocking::run_blocking_http(move || {
+        let gateway = DeletionUndoSqliteGateway::new(state.sqlite.clone());
+        let clock = SystemClock;
+        let mut presenter = RestorePresenter {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            body: json!({"status": "error", "errors": ["no response"]}),
+        };
+        let undo_token = body.undo_token.clone();
+        let input = DeletionUndoRestoreInput::new(body.undo_token);
+        let mut interactor = DeletionUndoRestoreInteractor::new(&mut presenter, &gateway, &clock);
+        interactor.call(input);
 
-    if presenter.status == StatusCode::UNPROCESSABLE_ENTITY {
-        if let Ok(store) = work_record_photo_store() {
-            let _ = finalize_deferred_photo_objects(&gateway, &undo_token, store.as_ref());
+        if presenter.status == StatusCode::UNPROCESSABLE_ENTITY {
+            if let Ok(store) = work_record_photo_store() {
+                let _ = finalize_deferred_photo_objects(&gateway, &undo_token, store.as_ref());
+            }
         }
-    }
 
-    (presenter.status, Json(presenter.body))
+        (presenter.status, Json(presenter.body))
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => error,
+    }
 }
 
 #[cfg(test)]

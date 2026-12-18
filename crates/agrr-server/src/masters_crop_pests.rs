@@ -70,31 +70,34 @@ async fn index(
     auth: MastersUserId,
     Path(crop_id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    load_user_non_reference_crop(&state, user_id, crop_id).await?;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let pest_gateway = PestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    struct Port(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
-    impl MastersCropPestsIndexOutputPort for Port {
-        fn on_success(&mut self, pests: Vec<PestEntity>) {
-            let payload: Vec<_> = pests.iter().map(pest_json).collect();
-            *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(json!(payload)))));
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        load_user_non_reference_crop(&state, user_id, crop_id)?;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let pest_gateway = PestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        struct Port(
+            Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+        );
+        impl MastersCropPestsIndexOutputPort for Port {
+            fn on_success(&mut self, pests: Vec<PestEntity>) {
+                let payload: Vec<_> = pests.iter().map(pest_json).collect();
+                *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(json!(payload)))));
+            }
         }
-    }
-    let mut port = Port(out.clone());
-    let mut interactor =
-        MastersCropPestsIndexInteractor::new(&mut port, user_id, &user_lookup, &pest_gateway);
-    interactor
-        .call(crop_id)
-        .map_err(|_| internal_error())?;
-    let (status, body) = take_response(&out)?;
-    if status == StatusCode::OK {
-        Ok(body)
-    } else {
-        Err((status, body))
-    }
+        let mut port = Port(out.clone());
+        let mut interactor =
+            MastersCropPestsIndexInteractor::new(&mut port, user_id, &user_lookup, &pest_gateway);
+        interactor.call(crop_id).map_err(|_| internal_error())?;
+        let (status, body) = take_response(&out)?;
+        if status == StatusCode::OK {
+            Ok(body)
+        } else {
+            Err((status, body))
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -108,52 +111,57 @@ async fn create(
     Path(crop_id): Path<i64>,
     Json(body): Json<CreateBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    load_user_non_reference_crop(&state, user_id, crop_id).await?;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let pest_gateway = PestSqliteGateway::new(pool.clone());
-    let crop_gateway = PestCropSqliteGateway::new(pool.clone());
-    let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    struct Port(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
-    impl MastersCropPestsCreateOutputPort for Port {
-        fn on_success(&mut self, crop_id: i64, pest_id: i64) {
-            *self.0.lock().unwrap() = Some(Ok((
-                StatusCode::CREATED,
-                Json(crop_pests_create_success_body(crop_id, pest_id)),
-            )));
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        load_user_non_reference_crop(&state, user_id, crop_id)?;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let pest_gateway = PestSqliteGateway::new(pool.clone());
+        let crop_gateway = PestCropSqliteGateway::new(pool.clone());
+        let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        struct Port(
+            Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+        );
+        impl MastersCropPestsCreateOutputPort for Port {
+            fn on_success(&mut self, crop_id: i64, pest_id: i64) {
+                *self.0.lock().unwrap() = Some(Ok((
+                    StatusCode::CREATED,
+                    Json(crop_pests_create_success_body(crop_id, pest_id)),
+                )));
+            }
+            fn on_pest_id_missing(&mut self) {
+                let (status, body) = crop_pests_create_pest_id_missing();
+                *self.0.lock().unwrap() = Some(Err((status, Json(body))));
+            }
+            fn on_pest_not_found(&mut self) {
+                let (status, body) = crop_pests_create_pest_not_found();
+                *self.0.lock().unwrap() = Some(Err((status, Json(body))));
+            }
+            fn on_forbidden(&mut self) {
+                let (status, body) = crop_pests_create_forbidden();
+                *self.0.lock().unwrap() = Some(Err((status, Json(body))));
+            }
+            fn on_already_associated(&mut self) {
+                let (status, body) = crop_pests_create_already_associated();
+                *self.0.lock().unwrap() = Some(Err((status, Json(body))));
+            }
         }
-        fn on_pest_id_missing(&mut self) {
-            let (status, body) = crop_pests_create_pest_id_missing();
-            *self.0.lock().unwrap() = Some(Err((status, Json(body))));
-        }
-        fn on_pest_not_found(&mut self) {
-            let (status, body) = crop_pests_create_pest_not_found();
-            *self.0.lock().unwrap() = Some(Err((status, Json(body))));
-        }
-        fn on_forbidden(&mut self) {
-            let (status, body) = crop_pests_create_forbidden();
-            *self.0.lock().unwrap() = Some(Err((status, Json(body))));
-        }
-        fn on_already_associated(&mut self) {
-            let (status, body) = crop_pests_create_already_associated();
-            *self.0.lock().unwrap() = Some(Err((status, Json(body))));
-        }
-    }
-    let mut port = Port(out.clone());
-    let mut interactor = MastersCropPestsCreateInteractor::new(
-        &mut port,
-        user_id,
-        &user_lookup,
-        &pest_gateway,
-        &crop_gateway,
-        &crop_pest_gateway,
-    );
-    interactor
-        .call(MastersCropPestsCreateInput::new(crop_id, body.pest_id))
-        .map_err(|_| internal_error())?;
-    take_response(&out)
+        let mut port = Port(out.clone());
+        let mut interactor = MastersCropPestsCreateInteractor::new(
+            &mut port,
+            user_id,
+            &user_lookup,
+            &pest_gateway,
+            &crop_gateway,
+            &crop_pest_gateway,
+        );
+        interactor
+            .call(MastersCropPestsCreateInput::new(crop_id, body.pest_id))
+            .map_err(|_| internal_error())?;
+        take_response(&out)
+    })
+    .await
 }
 
 async fn destroy(
@@ -161,50 +169,53 @@ async fn destroy(
     auth: MastersUserId,
     Path((crop_id, pest_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    load_user_non_reference_crop(&state, user_id, crop_id).await?;
-    let pool = state.sqlite.clone();
-    let pest_gateway = PestSqliteGateway::new(pool.clone());
-    let crop_gateway = PestCropSqliteGateway::new(pool.clone());
-    let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    struct Port {
-        status: Option<Result<StatusCode, (StatusCode, Json<Value>)>>,
-    }
-    impl MastersCropPestsDestroyOutputPort for Port {
-        fn on_success(&mut self) {
-            self.status = Some(Ok(StatusCode::NO_CONTENT));
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        load_user_non_reference_crop(&state, user_id, crop_id)?;
+        let pool = state.sqlite.clone();
+        let pest_gateway = PestSqliteGateway::new(pool.clone());
+        let crop_gateway = PestCropSqliteGateway::new(pool.clone());
+        let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        struct Port {
+            status: Option<Result<StatusCode, (StatusCode, Json<Value>)>>,
         }
-        fn on_crop_not_found(&mut self) {
-            let (status, body) = crop_pests_destroy_crop_not_found();
-            self.status = Some(Err((status, Json(body))));
+        impl MastersCropPestsDestroyOutputPort for Port {
+            fn on_success(&mut self) {
+                self.status = Some(Ok(StatusCode::NO_CONTENT));
+            }
+            fn on_crop_not_found(&mut self) {
+                let (status, body) = crop_pests_destroy_crop_not_found();
+                self.status = Some(Err((status, Json(body))));
+            }
+            fn on_pest_not_found(&mut self) {
+                let (status, body) = crop_pests_destroy_pest_not_found();
+                self.status = Some(Err((status, Json(body))));
+            }
+            fn on_not_associated(&mut self) {
+                let (status, body) = crop_pests_destroy_not_associated();
+                self.status = Some(Err((status, Json(body))));
+            }
         }
-        fn on_pest_not_found(&mut self) {
-            let (status, body) = crop_pests_destroy_pest_not_found();
-            self.status = Some(Err((status, Json(body))));
+        let mut port = Port { status: None };
+        let mut interactor = MastersCropPestsDestroyInteractor::new(
+            &mut port,
+            user_id,
+            &user_lookup,
+            &pest_gateway,
+            &crop_gateway,
+            &crop_pest_gateway,
+        );
+        interactor
+            .call(crop_id, pest_id)
+            .map_err(|_| internal_error())?;
+        match port.status {
+            Some(Ok(s)) => Ok(s),
+            Some(Err(e)) => Err(e),
+            None => Err(internal_error()),
         }
-        fn on_not_associated(&mut self) {
-            let (status, body) = crop_pests_destroy_not_associated();
-            self.status = Some(Err((status, Json(body))));
-        }
-    }
-    let mut port = Port { status: None };
-    let mut interactor = MastersCropPestsDestroyInteractor::new(
-        &mut port,
-        user_id,
-        &user_lookup,
-        &pest_gateway,
-        &crop_gateway,
-        &crop_pest_gateway,
-    );
-    interactor
-        .call(crop_id, pest_id)
-        .map_err(|_| internal_error())?;
-    match port.status {
-        Some(Ok(s)) => Ok(s),
-        Some(Err(e)) => Err(e),
-        None => Err(internal_error()),
-    }
+    })
+    .await
 }
 
 fn crop_pests_create_success_body(crop_id: i64, pest_id: i64) -> Value {
@@ -223,10 +234,7 @@ fn crop_pests_create_pest_id_missing() -> (StatusCode, Value) {
 }
 
 fn crop_pests_create_pest_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["Pest not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["Pest not found"]}))
 }
 
 fn crop_pests_create_forbidden() -> (StatusCode, Value) {
@@ -244,17 +252,11 @@ fn crop_pests_create_already_associated() -> (StatusCode, Value) {
 }
 
 fn crop_pests_destroy_crop_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["Crop not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["Crop not found"]}))
 }
 
 fn crop_pests_destroy_pest_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["Pest not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["Pest not found"]}))
 }
 
 fn crop_pests_destroy_not_associated() -> (StatusCode, Value) {
@@ -293,7 +295,10 @@ mod tests {
     fn crop_pests_create_already_associated_maps_to_422() {
         let (status, body) = crop_pests_create_already_associated();
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(body["errors"][0], "Pest is already associated with this crop");
+        assert_eq!(
+            body["errors"][0],
+            "Pest is already associated with this crop"
+        );
     }
 
     #[test]

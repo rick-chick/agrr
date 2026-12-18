@@ -38,10 +38,7 @@ mod tests {
         assert_eq!(locale_from_headers(&HeaderMap::new()), "ja");
 
         let mut headers = HeaderMap::new();
-        headers.insert(
-            "accept-language",
-            HeaderValue::from_bytes(&[0xff]).unwrap(),
-        );
+        headers.insert("accept-language", HeaderValue::from_bytes(&[0xff]).unwrap());
         assert_eq!(locale_from_headers(&headers), "ja");
     }
 

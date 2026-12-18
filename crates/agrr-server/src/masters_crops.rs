@@ -1,8 +1,8 @@
 //! Masters crops API — `/api/v1/masters/crops`
 
 use crate::adapters::PassthroughTranslator;
-use crate::masters_json::{crop_to_json, masters_destroy_undo_json};
 use crate::masters_auth::MastersUserId;
+use crate::masters_json::{crop_to_json, masters_destroy_undo_json};
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
     CropSqliteGateway, PersonalOrganizationSqliteGateway, UserLookupSqliteGateway,
@@ -17,8 +17,8 @@ use agrr_domain::crop::interactors::crop_detail_interactor::CropDetailInteractor
 use agrr_domain::crop::interactors::crop_list_interactor::CropListInteractor;
 use agrr_domain::crop::interactors::crop_update_interactor::CropUpdateInteractor;
 use agrr_domain::crop::ports::{
-    CropCreateOutputPort, CropDestroyOutputPort, CropDetailOutputPort, CropListOutputPort,
-    CreateFailure, DestroyFailure, DetailFailure, ListFailure,
+    CreateFailure, CropCreateOutputPort, CropDestroyOutputPort, CropDetailOutputPort,
+    CropListOutputPort, DestroyFailure, DetailFailure, ListFailure,
 };
 use agrr_domain::shared::dtos::ReferencableListRow;
 use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
@@ -64,28 +64,32 @@ async fn list_crops(
     State(state): State<AppState>,
     auth: MastersUserId,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = CropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let mut presenter = ListPresenter { body: None };
-    let mut interactor = CropListInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call().map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = CropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let mut presenter = ListPresenter { body: None };
+        let mut interactor = CropListInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call().map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(crops)) => Ok(Json(json!(
-            crops.iter().map(|c| crop_to_json(c, &[])).collect::<Vec<_>>()
-        ))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(crops)) => Ok(Json(json!(crops
+                .iter()
+                .map(|c| crop_to_json(c, &[]))
+                .collect::<Vec<_>>()))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn show_crop(
@@ -93,28 +97,31 @@ async fn show_crop(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = CropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let mut presenter = DetailPresenter { body: None };
-    let mut interactor = CropDetailInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call(id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = CropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let mut presenter = DetailPresenter { body: None };
+        let mut interactor = CropDetailInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call(id).map_err(internal)?;
 
-    let stages = gateway.list_by_crop_id(id).unwrap_or_default();
+        let stages = gateway.list_by_crop_id(id).unwrap_or_default();
 
-    match presenter.body {
-        Some(Ok(detail)) => Ok(Json(crop_to_json(&detail.crop, &stages))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(detail)) => Ok(Json(crop_to_json(&detail.crop, &stages))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn create_crop(
@@ -122,43 +129,46 @@ async fn create_crop(
     auth: MastersUserId,
     Json(payload): Json<CropBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    if payload.crop.name.as_deref().unwrap_or("").is_empty() {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": ["name is required"]})),
-        ));
-    }
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = CropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let personal_org_gateway = PersonalOrganizationSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut presenter = CreatePresenter { body: None };
-    let mut interactor = CropCreateInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-        &scope_gateway,
-        &personal_org_gateway,
-    );
-    let mut input = CropCreateInput::new(payload.crop.name.clone().unwrap());
-    input.variety = payload.crop.variety.clone();
-    input.area_per_unit = payload.crop.area_per_unit;
-    input.revenue_per_area = payload.crop.revenue_per_area;
-    input.region = payload.crop.region.clone();
-    input.groups = payload.crop.groups.clone().unwrap_or_default();
-    input.is_reference = payload.crop.is_reference.unwrap_or(false);
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        if payload.crop.name.as_deref().unwrap_or("").is_empty() {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": ["name is required"]})),
+            ));
+        }
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = CropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let personal_org_gateway = PersonalOrganizationSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut presenter = CreatePresenter { body: None };
+        let mut interactor = CropCreateInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+            &scope_gateway,
+            &personal_org_gateway,
+        );
+        let mut input = CropCreateInput::new(payload.crop.name.clone().unwrap());
+        input.variety = payload.crop.variety.clone();
+        input.area_per_unit = payload.crop.area_per_unit;
+        input.revenue_per_area = payload.crop.revenue_per_area;
+        input.region = payload.crop.region.clone();
+        input.groups = payload.crop.groups.clone().unwrap_or_default();
+        input.is_reference = payload.crop.is_reference.unwrap_or(false);
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(crop_to_json(&entity, &[])))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(crop_to_json(&entity, &[])))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn update_crop(
@@ -167,37 +177,40 @@ async fn update_crop(
     Path(id): Path<i64>,
     Json(payload): Json<CropBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = CropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut presenter = UpdatePresenter { body: None };
-    let mut interactor = CropUpdateInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-        &scope_gateway,
-    );
-    let mut input = CropUpdateInput::new(id);
-    input.name = payload.crop.name.clone();
-    input.variety = payload.crop.variety.clone();
-    input.area_per_unit = payload.crop.area_per_unit;
-    input.revenue_per_area = payload.crop.revenue_per_area;
-    input.region = payload.crop.region.clone();
-    input.groups = payload.crop.groups.clone();
-    input.is_reference = payload.crop.is_reference;
-    input.updated_at = payload.crop.updated_at.clone();
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = CropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut presenter = UpdatePresenter { body: None };
+        let mut interactor = CropUpdateInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+            &scope_gateway,
+        );
+        let mut input = CropUpdateInput::new(id);
+        input.name = payload.crop.name.clone();
+        input.variety = payload.crop.variety.clone();
+        input.area_per_unit = payload.crop.area_per_unit;
+        input.revenue_per_area = payload.crop.revenue_per_area;
+        input.region = payload.crop.region.clone();
+        input.groups = payload.crop.groups.clone();
+        input.is_reference = payload.crop.is_reference;
+        input.updated_at = payload.crop.updated_at.clone();
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(crop_to_json(&entity, &[]))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(crop_to_json(&entity, &[]))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn destroy_crop(
@@ -206,35 +219,38 @@ async fn destroy_crop(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = CropSqliteGateway::new(pool.clone());
-    let crop_name = gateway
-        .find_by_id(id)
-        .map(|c| c.name)
-        .unwrap_or_else(|_| "crop".into());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut presenter = DestroyPresenter { body: None };
-    let mut interactor = CropDestroyInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call(id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = CropSqliteGateway::new(pool.clone());
+        let crop_name = gateway
+            .find_by_id(id)
+            .map(|c| c.name)
+            .unwrap_or_else(|_| "crop".into());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut presenter = DestroyPresenter { body: None };
+        let mut interactor = CropDestroyInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call(id).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(output)) => Ok(Json(masters_destroy_undo_json(
-            &output.undo,
-            &format!("flash.crops.deleted:{crop_name}"),
-        ))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(output)) => Ok(Json(masters_destroy_undo_json(
+                &output.undo,
+                &format!("flash.crops.deleted:{crop_name}"),
+            ))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 struct ListPresenter {
@@ -305,10 +321,7 @@ impl agrr_domain::crop::ports::CropUpdateOutputPort for UpdatePresenter {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "crops.flash.reference_flag_denied".to_string(),
             ),
-            UpdateFailure::StaleUpdate => (
-                StatusCode::CONFLICT,
-                "stale_record".to_string(),
-            ),
+            UpdateFailure::StaleUpdate => (StatusCode::CONFLICT, "stale_record".to_string()),
             UpdateFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, e.message),
         };
         self.body = Some(Err((status, json!({"errors": [msg]}))));
@@ -365,7 +378,10 @@ fn destroy_failure(error: DestroyFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["crops.flash.no_permission"]}),
         ),
-        DestroyFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        DestroyFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
     }
 }
 

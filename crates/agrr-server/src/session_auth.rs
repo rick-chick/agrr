@@ -23,10 +23,7 @@ pub fn user_id_from_session_or_anonymous(
         .map_err(|_| StatusCode::UNAUTHORIZED)
 }
 
-pub fn user_id_from_session(
-    state: &AppState,
-    jar: &CookieJar,
-) -> Result<i64, StatusCode> {
+pub fn user_id_from_session(state: &AppState, jar: &CookieJar) -> Result<i64, StatusCode> {
     let session_id = jar
         .get("session_id")
         .map(|c| c.value().to_string())

@@ -1,7 +1,7 @@
 //! `GET /api/v1/masters/farms/{id}/temperature_chart`
 
-use crate::api_error::{extend_failure, single_failure};
 use crate::adapters::SystemClock;
+use crate::api_error::{extend_failure, single_failure};
 use crate::masters_auth::MastersUserId;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
@@ -12,9 +12,7 @@ use agrr_domain::farm::dtos::{
     FarmTemperatureChartInput, FarmTemperatureChartOutput, FarmTemperatureChartPoint,
 };
 use agrr_domain::farm::interactors::FarmTemperatureChartInteractor;
-use agrr_domain::farm::ports::{
-    FarmTemperatureChartOutputPort, TemperatureChartFailure,
-};
+use agrr_domain::farm::ports::{FarmTemperatureChartOutputPort, TemperatureChartFailure};
 use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
 use axum::{
     extract::{Path, Query, State},
@@ -43,35 +41,38 @@ async fn show_farm_temperature_chart(
     Path(farm_id): Path<i64>,
     Query(query): Query<TemperatureChartQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let pool = state.sqlite.clone();
-    let farm_gateway = FarmSqliteGateway::new(pool.clone());
-    let weather_gateway =
-        FarmTemperatureChartWeatherFromStorageGateway::new(state.weather_data.as_ref());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let clock = SystemClock;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let pool = state.sqlite.clone();
+        let farm_gateway = FarmSqliteGateway::new(pool.clone());
+        let weather_gateway =
+            FarmTemperatureChartWeatherFromStorageGateway::new(state.weather_data.as_ref());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let clock = SystemClock;
 
-    let mut presenter = TemperatureChartPresenter { body: None };
-    let mut interactor = FarmTemperatureChartInteractor::new(
-        &mut presenter,
-        user_id,
-        &farm_gateway,
-        &weather_gateway,
-        &clock,
-        &user_lookup,
-        &scope_gateway,
-    );
+        let mut presenter = TemperatureChartPresenter { body: None };
+        let mut interactor = FarmTemperatureChartInteractor::new(
+            &mut presenter,
+            user_id,
+            &farm_gateway,
+            &weather_gateway,
+            &clock,
+            &user_lookup,
+            &scope_gateway,
+        );
 
-    interactor
-        .call(FarmTemperatureChartInput::new(farm_id, query.period))
-        .map_err(internal)?;
+        interactor
+            .call(FarmTemperatureChartInput::new(farm_id, query.period))
+            .map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(output)) => Ok(Json(temperature_chart_to_json(&output))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(output)) => Ok(Json(temperature_chart_to_json(&output))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 struct TemperatureChartPresenter {
@@ -121,14 +122,10 @@ fn point_to_json(point: &FarmTemperatureChartPoint) -> Value {
 
 fn temperature_chart_failure(error: TemperatureChartFailure) -> (StatusCode, Value) {
     match error {
-        TemperatureChartFailure::Policy(PolicyPermissionDenied) => (
-            StatusCode::NOT_FOUND,
-            single_failure("not_found"),
-        ),
-        TemperatureChartFailure::NotFound(e) => (
-            StatusCode::NOT_FOUND,
-            single_failure(&e.message),
-        ),
+        TemperatureChartFailure::Policy(PolicyPermissionDenied) => {
+            (StatusCode::NOT_FOUND, single_failure("not_found"))
+        }
+        TemperatureChartFailure::NotFound(e) => (StatusCode::NOT_FOUND, single_failure(&e.message)),
         TemperatureChartFailure::WeatherNotReady { status, progress } => (
             StatusCode::CONFLICT,
             extend_failure(
@@ -139,10 +136,9 @@ fn temperature_chart_failure(error: TemperatureChartFailure) -> (StatusCode, Val
                 }),
             ),
         ),
-        TemperatureChartFailure::MissingWeatherLocation(e) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            single_failure(&e.message),
-        ),
+        TemperatureChartFailure::MissingWeatherLocation(e) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, single_failure(&e.message))
+        }
         TemperatureChartFailure::Storage(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             single_failure(&e.message),
@@ -190,17 +186,19 @@ mod tests {
 
     #[test]
     fn temperature_chart_failure_maps_not_found_message() {
-        let (status, body) =
-            temperature_chart_failure(TemperatureChartFailure::NotFound(Error::new("missing farm")));
+        let (status, body) = temperature_chart_failure(TemperatureChartFailure::NotFound(
+            Error::new("missing farm"),
+        ));
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["errors"][0], "missing farm");
     }
 
     #[test]
     fn temperature_chart_failure_maps_missing_weather_location_to_422() {
-        let (status, body) = temperature_chart_failure(TemperatureChartFailure::MissingWeatherLocation(
-            Error::new("farm has no weather location"),
-        ));
+        let (status, body) =
+            temperature_chart_failure(TemperatureChartFailure::MissingWeatherLocation(Error::new(
+                "farm has no weather location",
+            )));
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["errors"][0], "farm has no weather location");
     }
@@ -223,8 +221,8 @@ mod tests {
         let output = FarmTemperatureChartOutput {
             farm_id: 7,
             period: "year".into(),
-            start_date: date!(2026-01-01),
-            end_date: date!(2026-12-31),
+            start_date: date!(2026 - 01 - 01),
+            end_date: date!(2026 - 12 - 31),
             observed_only: true,
             data_quality: FarmTemperatureChartDataQuality {
                 expected_days: 365,
@@ -233,13 +231,13 @@ mod tests {
             },
             points: vec![
                 FarmTemperatureChartPoint {
-                    date: date!(2026-06-01),
+                    date: date!(2026 - 06 - 01),
                     temperature_min: Some(12.0),
                     temperature_mean: None,
                     temperature_max: Some(28.5),
                 },
                 FarmTemperatureChartPoint {
-                    date: date!(2026-06-02),
+                    date: date!(2026 - 06 - 02),
                     temperature_min: None,
                     temperature_mean: None,
                     temperature_max: None,
@@ -279,8 +277,8 @@ mod tests {
         let output = FarmTemperatureChartOutput {
             farm_id: 1,
             period: "month".into(),
-            start_date: date!(2026-03-01),
-            end_date: date!(2026-03-31),
+            start_date: date!(2026 - 03 - 01),
+            end_date: date!(2026 - 03 - 31),
             observed_only: false,
             data_quality: FarmTemperatureChartDataQuality {
                 expected_days: 31,

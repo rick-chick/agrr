@@ -2,20 +2,19 @@
 //!
 //! Ruby: `AuthController`, `config/initializers/omniauth.rb`
 
-use crate::security_audit_log::log_login_success;
-use crate::security_audit_log::log_logout;
 use crate::auth_return_to::{
     allowed_return_to, append_oauth_conversion_query, default_post_login_redirect,
-    login_error,
-    normalize_oauth_return_to,
-    google_oauth_configured, oauth_csrf_state_matches, spa_login_redirect_url,
-    OAUTH_CSRF_STATE_COOKIE, OAUTH_RETURN_TO_COOKIE,
+    google_oauth_configured, login_error, normalize_oauth_return_to, oauth_csrf_state_matches,
+    spa_login_redirect_url, OAUTH_CSRF_STATE_COOKIE, OAUTH_RETURN_TO_COOKIE,
 };
+use crate::security_audit_log::log_login_success;
+use crate::security_audit_log::log_logout;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
     AuthOmniauthSessionSqliteGateway, GoogleOAuthUserInfo, OmniauthCallbackStatus,
     SessionLookupSqliteGateway,
 };
+use agrr_domain::auth::gateways::UserSessionRevocationGateway;
 use axum::{
     extract::{Query, State},
     http::StatusCode,
@@ -25,11 +24,10 @@ use axum::{
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use oauth2::{
-    basic::BasicClient, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
-    RedirectUrl, Scope, TokenResponse, TokenUrl,
+    basic::BasicClient, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, RedirectUrl,
+    Scope, TokenResponse, TokenUrl,
 };
 use serde::Deserialize;
-use agrr_domain::auth::gateways::UserSessionRevocationGateway;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -157,8 +155,15 @@ async fn google_callback(
 
     let info = extract_google_oauth_user_info(&userinfo);
 
-    let gateway = AuthOmniauthSessionSqliteGateway::new(state.sqlite.clone());
-    let result = gateway.process_google_callback(&info);
+    let sqlite = state.sqlite.clone();
+    let result = match crate::blocking::run_blocking_http(move || {
+        AuthOmniauthSessionSqliteGateway::new(sqlite).process_google_callback(&info)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+    };
     if result.status != OmniauthCallbackStatus::Success {
         return Ok(Redirect::temporary(&spa_login_redirect_url(
             None,
@@ -195,9 +200,7 @@ async fn google_callback(
         .map(|u| append_oauth_conversion_query(&u))
         .unwrap_or_else(|| append_oauth_conversion_query(&default_post_login_redirect()));
 
-    let jar = jar
-        .add(cookie)
-        .remove(Cookie::from(OAUTH_RETURN_TO_COOKIE));
+    let jar = jar.add(cookie).remove(Cookie::from(OAUTH_RETURN_TO_COOKIE));
     Ok((jar, Redirect::temporary(&redirect_target)).into_response())
 }
 
@@ -208,18 +211,25 @@ async fn auth_failure() -> Redirect {
     ))
 }
 
-async fn logout(State(state): State<AppState>, jar: CookieJar) -> impl IntoResponse {
-    if let Some(session_cookie) = jar.get("session_id") {
-        if let Ok(Some(record)) = SessionLookupSqliteGateway::new(state.sqlite.clone())
-            .find_active_by_session_id(session_cookie.value())
-        {
-            log_logout(record.user_id);
-            agrr_adapters_sqlite::UserSessionRevocationSqliteGateway::new(state.sqlite.clone())
-                .delete_session_by_session_id(session_cookie.value());
+async fn logout(State(state): State<AppState>, jar: CookieJar) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        if let Some(session_cookie) = jar.get("session_id") {
+            if let Ok(Some(record)) = SessionLookupSqliteGateway::new(state.sqlite.clone())
+                .find_active_by_session_id(session_cookie.value())
+            {
+                log_logout(record.user_id);
+                agrr_adapters_sqlite::UserSessionRevocationSqliteGateway::new(state.sqlite.clone())
+                    .delete_session_by_session_id(session_cookie.value());
+            }
         }
+        let jar = jar.remove(Cookie::from("session_id"));
+        (jar, Redirect::to(&spa_login_redirect_url(None, None)))
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
-    let jar = jar.remove(Cookie::from("session_id"));
-    (jar, Redirect::to(&spa_login_redirect_url(None, None)))
 }
 
 fn jar_with_oauth_csrf(jar: CookieJar, csrf_secret: &str) -> CookieJar {
@@ -355,7 +365,8 @@ mod tests {
         state.google_client_secret = Arc::new("integration-test-client-secret".into());
         let app = routes().with_state(state);
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let return_to: String = url::form_urlencoded::byte_serialize(b"http://127.0.0.1:4200/plans").collect();
+        let return_to: String =
+            url::form_urlencoded::byte_serialize(b"http://127.0.0.1:4200/plans").collect();
         let response = rt.block_on(async {
             app.oneshot(
                 Request::builder()

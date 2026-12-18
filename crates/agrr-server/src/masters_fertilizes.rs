@@ -91,17 +91,24 @@ async fn index(
     State(state): State<AppState>,
     auth: MastersUserId,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = FertilizeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = ListPort(out.clone());
-    let mut interactor = FertilizeListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = FertilizeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = ListPort(out.clone());
+        let mut interactor =
+            FertilizeListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct DetailPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
@@ -143,24 +150,25 @@ async fn show(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = FertilizeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = DetailPort(out.clone());
-    let mut interactor = FertilizeDetailInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = FertilizeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = DetailPort(out.clone());
+        let mut interactor =
+            FertilizeDetailInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -183,10 +191,7 @@ struct FertilizeAttrs {
 struct CreatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl FertilizeCreateOutputPort for CreatePort {
     fn on_success(&mut self, entity: FertilizeEntity) {
-        *self.0.lock().unwrap() = Some(Ok((
-            StatusCode::CREATED,
-            Json(fertilize_json(&entity)),
-        )));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::CREATED, Json(fertilize_json(&entity)))));
     }
     fn on_failure(&mut self, failure: CreateFailure) {
         let (status, body) = create_failure(failure);
@@ -199,10 +204,7 @@ fn create_failure(failure: CreateFailure) -> (StatusCode, Value) {
         CreateFailure::Error(e) => e.message,
         CreateFailure::Policy(_) => "forbidden".into(),
     };
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"errors": [msg]}),
-    )
+    (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [msg]}))
 }
 
 async fn create(
@@ -210,46 +212,46 @@ async fn create(
     auth: MastersUserId,
     Json(payload): Json<FertilizeRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.fertilize;
-    if body.name.as_deref().unwrap_or("").trim().is_empty() {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": ["name is required"]})),
-        ));
-    }
-    let user_id = auth.0;
-    let mut input = FertilizeCreateInput::new(body.name.clone().unwrap_or_default());
-    input.n = body.n;
-    input.p = body.p;
-    input.k = body.k;
-    input.description = body.description.clone();
-    input.package_size = body.package_size;
-    input.region = body.region.clone();
-    input.is_reference = body.is_reference;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = FertilizeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = CreatePort(out.clone());
-    let mut interactor = FertilizeCreateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.fertilize;
+        if body.name.as_deref().unwrap_or("").trim().is_empty() {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": ["name is required"]})),
+            ));
+        }
+        let user_id = auth.0;
+        let mut input = FertilizeCreateInput::new(body.name.clone().unwrap_or_default());
+        input.n = body.n;
+        input.p = body.p;
+        input.k = body.k;
+        input.description = body.description.clone();
+        input.package_size = body.package_size;
+        input.region = body.region.clone();
+        input.is_reference = body.is_reference;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = FertilizeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = CreatePort(out.clone());
+        let mut interactor =
+            FertilizeCreateInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct UpdatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl FertilizeUpdateOutputPort for UpdatePort {
     fn on_success(&mut self, entity: FertilizeEntity) {
-        *self.0.lock().unwrap() =
-            Some(Ok((StatusCode::OK, Json(fertilize_json(&entity)))));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(fertilize_json(&entity)))));
     }
     fn on_failure(&mut self, failure: UpdateFailure) {
         let (status, body) = update_failure(failure);
@@ -271,39 +273,42 @@ async fn update(
     Path(id): Path<i64>,
     Json(payload): Json<FertilizeRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.fertilize;
-    let user_id = auth.0;
-    let input = FertilizeUpdateInput {
-        fertilize_id: id,
-        name: body.name.clone(),
-        n: body.n,
-        p: body.p,
-        k: body.k,
-        description: body.description.clone(),
-        package_size: body.package_size,
-        region: body.region.clone(),
-        is_reference: body.is_reference,
-    };
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = FertilizeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = UpdatePort(out.clone());
-    let mut interactor = FertilizeUpdateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.fertilize;
+        let user_id = auth.0;
+        let input = FertilizeUpdateInput {
+            fertilize_id: id,
+            name: body.name.clone(),
+            n: body.n,
+            p: body.p,
+            k: body.k,
+            description: body.description.clone(),
+            package_size: body.package_size,
+            region: body.region.clone(),
+            is_reference: body.is_reference,
+        };
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = FertilizeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = UpdatePort(out.clone());
+        let mut interactor =
+            FertilizeUpdateInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
-struct DestroyPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
+struct DestroyPort(
+    Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+);
 impl FertilizeDestroyOutputPort for DestroyPort {
     fn on_success(&mut self, output: FertilizeDestroyOutput) {
         *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(output.undo))));
@@ -328,24 +333,30 @@ async fn destroy(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = FertilizeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut port = DestroyPort(out.clone());
-    let mut interactor = FertilizeDestroyInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = FertilizeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut port = DestroyPort(out.clone());
+        let mut interactor = FertilizeDestroyInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -371,7 +382,8 @@ mod tests {
 
     #[test]
     fn detail_failure_maps_not_found_to_404() {
-        let (status, body) = detail_failure(DetailFailure::Error(Error::new("Fertilize not found")));
+        let (status, body) =
+            detail_failure(DetailFailure::Error(Error::new("Fertilize not found")));
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["errors"][0], "Fertilize not found");
     }

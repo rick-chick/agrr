@@ -10,9 +10,11 @@ use agrr_domain::cultivation_plan::errors::AllocationNoCandidatesError;
 use agrr_domain::cultivation_plan::gateways::{
     PlanAllocationAdjustReadGateway, PlanAllocationCandidatesGateway,
 };
-use agrr_domain::cultivation_plan::mappers::PlanAllocationAdjustAgrrPayloadMapper;
-use agrr_domain::cultivation_plan::ports::{PlanAllocationCandidateBest, PlanAllocationCandidatesPort};
 use agrr_domain::cultivation_plan::helpers::parse_iso_date;
+use agrr_domain::cultivation_plan::mappers::PlanAllocationAdjustAgrrPayloadMapper;
+use agrr_domain::cultivation_plan::ports::{
+    PlanAllocationCandidateBest, PlanAllocationCandidatesPort,
+};
 use agrr_domain::shared::ports::{ClockPort, LoggerPort};
 use agrr_domain::weather_data::WeatherPredictionError;
 use serde_json::Value;
@@ -55,10 +57,7 @@ impl PlanAllocationCandidatesPort for PlanAllocationCandidatesService<'_> {
         field_id: &str,
         display_range: &HashMap<String, Value>,
         ui_filter_context: &HashMap<String, Value>,
-    ) -> Result<
-        Option<PlanAllocationCandidateBest>,
-        Box<dyn std::error::Error + Send + Sync>,
-    > {
+    ) -> Result<Option<PlanAllocationCandidateBest>, Box<dyn std::error::Error + Send + Sync>> {
         let snapshot = self
             .read_gateway
             .find_adjust_read_snapshot_by_plan_id(plan_id)
@@ -69,14 +68,18 @@ impl PlanAllocationCandidatesPort for PlanAllocationCandidatesService<'_> {
             })?;
 
         if snapshot.farm_without_weather_location {
-            self.logger.error("❌ [Candidates] No weather location found");
+            self.logger
+                .error("❌ [Candidates] No weather location found");
             return Err(Box::new(WeatherPredictionError::WeatherLocationRequired));
         }
 
         log_candidate_window(display_range, ui_filter_context, &self.logger);
 
-        let current_allocation =
-            PlanAllocationAdjustAgrrPayloadMapper::to_current_allocation(&snapshot, &[], &self.logger);
+        let current_allocation = PlanAllocationAdjustAgrrPayloadMapper::to_current_allocation(
+            &snapshot,
+            &[],
+            &self.logger,
+        );
         let fields = PlanAllocationAdjustAgrrPayloadMapper::to_fields_config(&snapshot);
         let crops = PlanAllocationAdjustAgrrPayloadMapper::to_crops_config(&snapshot, None);
         let rule_seed = format!(

@@ -10,9 +10,7 @@ use agrr_domain::user_account::dtos::UserAccountDeleteInput;
 use agrr_domain::user_account::interactors::{
     UserAccountDeleteInteractor, UserDataExportInteractor,
 };
-use agrr_domain::user_account::ports::{
-    UserAccountDeleteOutputPort, UserDataExportOutputPort,
-};
+use agrr_domain::user_account::ports::{UserAccountDeleteOutputPort, UserDataExportOutputPort};
 use axum::{
     extract::State,
     http::StatusCode,
@@ -30,7 +28,8 @@ pub fn routes() -> Router<AppState> {
 }
 
 struct ExportPresenter {
-    body: Arc<Mutex<Option<Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)>>>>,
+    body:
+        Arc<Mutex<Option<Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)>>>>,
 }
 
 impl UserDataExportOutputPort for ExportPresenter {
@@ -54,8 +53,11 @@ struct DeletePresenter {
 
 impl UserAccountDeleteOutputPort for DeletePresenter {
     fn on_success(&mut self) {
-        *self.body.lock().unwrap() =
-            Some((StatusCode::OK, Json(serde_json::json!({ "success": true })), true));
+        *self.body.lock().unwrap() = Some((
+            StatusCode::OK,
+            Json(serde_json::json!({ "success": true })),
+            true,
+        ));
     }
 
     fn on_not_confirmed(&mut self) {
@@ -74,7 +76,11 @@ impl UserAccountDeleteOutputPort for DeletePresenter {
         } else {
             StatusCode::INTERNAL_SERVER_ERROR
         };
-        *self.body.lock().unwrap() = Some((status, Json(serde_json::json!({ "errors": [message]})), false));
+        *self.body.lock().unwrap() = Some((
+            status,
+            Json(serde_json::json!({ "errors": [message]})),
+            false,
+        ));
     }
 }
 
@@ -89,102 +95,114 @@ async fn export_data(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
-    let gateway = UserAccountSqliteGateway::new(state.sqlite.clone());
-    let body = Arc::new(Mutex::new(None));
-    let mut presenter = ExportPresenter { body: body.clone() };
-    let mut interactor = UserDataExportInteractor::new(&mut presenter, &gateway);
-    interactor.call(user_id).map_err(|_| {
-        (
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
+        let gateway = UserAccountSqliteGateway::new(state.sqlite.clone());
+        let body = Arc::new(Mutex::new(None));
+        let mut presenter = ExportPresenter { body: body.clone() };
+        let mut interactor = UserDataExportInteractor::new(&mut presenter, &gateway);
+        interactor.call(user_id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
+            )
+        })?;
+        let result = body.lock().unwrap().take();
+        result.unwrap_or(Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"errors": ["internal"]})),
-        )
-    })?;
-    let result = body.lock().unwrap().take();
-    result.unwrap_or(Err((
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({"errors": ["internal"]})),
-    )))
+        )))
+    })
+    .await
 }
 
 async fn delete_account(
     State(state): State<AppState>,
     jar: CookieJar,
     Json(payload): Json<DeleteAccountBody>,
-) -> impl IntoResponse {
-    let user_id = match user_id_from_session(&state, &jar) {
-        Ok(id) => id,
-        Err(status) => {
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let user_id = match user_id_from_session(&state, &jar) {
+            Ok(id) => id,
+            Err(status) => {
+                return (
+                    jar,
+                    (
+                        status,
+                        Json(serde_json::json!({"errors": ["unauthorized"]})),
+                    ),
+                )
+                    .into_response();
+            }
+        };
+
+        let account_gateway = UserAccountSqliteGateway::new(state.sqlite.clone());
+        let session_gateway = UserSessionRevocationSqliteGateway::new(state.sqlite.clone());
+        let photo_store = match work_record_photo_store() {
+            Ok(store) => store,
+            Err((status, json)) => return (jar, (status, json)).into_response(),
+        };
+
+        let body = Arc::new(Mutex::new(None));
+        let mut presenter = DeletePresenter { body: body.clone() };
+        let mut interactor = UserAccountDeleteInteractor::new(
+            &mut presenter,
+            &account_gateway,
+            &session_gateway,
+            photo_store.as_ref(),
+        );
+        let input = UserAccountDeleteInput {
+            user_id,
+            confirm: payload.confirm,
+            email_confirm: payload.email_confirm,
+        };
+        if interactor.call(input).is_err() {
             return (
                 jar,
                 (
-                    status,
-                    Json(serde_json::json!({"errors": ["unauthorized"]})),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"errors": ["internal"]})),
                 ),
             )
                 .into_response();
         }
-    };
 
-    let account_gateway = UserAccountSqliteGateway::new(state.sqlite.clone());
-    let session_gateway = UserSessionRevocationSqliteGateway::new(state.sqlite.clone());
-    let photo_store = match work_record_photo_store() {
-        Ok(store) => store,
-        Err((status, json)) => return (jar, (status, json)).into_response(),
-    };
+        let Some((status, json, clear_cookie)) = body.lock().unwrap().take() else {
+            return (
+                jar,
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"errors": ["internal"]})),
+                ),
+            )
+                .into_response();
+        };
 
-    let body = Arc::new(Mutex::new(None));
-    let mut presenter = DeletePresenter { body: body.clone() };
-    let mut interactor = UserAccountDeleteInteractor::new(
-        &mut presenter,
-        &account_gateway,
-        &session_gateway,
-        photo_store.as_ref(),
-    );
-    let input = UserAccountDeleteInput {
-        user_id,
-        confirm: payload.confirm,
-        email_confirm: payload.email_confirm,
-    };
-    if interactor.call(input).is_err() {
-        return (
-            jar,
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"errors": ["internal"]})),
-            ),
-        )
-            .into_response();
+        let jar = if clear_cookie {
+            jar.remove(Cookie::from("session_id"))
+        } else {
+            jar
+        };
+        (jar, (status, json)).into_response()
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
-
-    let Some((status, json, clear_cookie)) = body.lock().unwrap().take() else {
-        return (
-            jar,
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"errors": ["internal"]})),
-            ),
-        )
-            .into_response();
-    };
-
-    let jar = if clear_cookie {
-        jar.remove(Cookie::from("session_id"))
-    } else {
-        jar
-    };
-    (jar, (status, json)).into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agrr_domain::user_account::dtos::{UserDataExport, UserDataExportFailure, UserExportSnapshot};
+    use agrr_domain::user_account::dtos::{
+        UserDataExport, UserDataExportFailure, UserExportSnapshot,
+    };
     use agrr_domain::user_account::ports::{UserAccountDeleteOutputPort, UserDataExportOutputPort};
 
     fn sample_export() -> UserDataExport {
@@ -246,7 +264,8 @@ mod tests {
         let mut presenter = DeletePresenter { body: body.clone() };
         presenter.on_success();
 
-        let (status, Json(json), clear_cookie) = body.lock().unwrap().take().expect("presenter wrote body");
+        let (status, Json(json), clear_cookie) =
+            body.lock().unwrap().take().expect("presenter wrote body");
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["success"], true);
         assert!(clear_cookie);
@@ -258,7 +277,8 @@ mod tests {
         let mut presenter = DeletePresenter { body: body.clone() };
         presenter.on_not_confirmed();
 
-        let (status, Json(json), clear_cookie) = body.lock().unwrap().take().expect("presenter wrote body");
+        let (status, Json(json), clear_cookie) =
+            body.lock().unwrap().take().expect("presenter wrote body");
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(json["errors"][0], "confirmation_required");
         assert!(!clear_cookie);
@@ -270,7 +290,8 @@ mod tests {
         let mut presenter = DeletePresenter { body: body.clone() };
         presenter.on_failure("Email does not match".into());
 
-        let (status, Json(json), clear_cookie) = body.lock().unwrap().take().expect("presenter wrote body");
+        let (status, Json(json), clear_cookie) =
+            body.lock().unwrap().take().expect("presenter wrote body");
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(json["errors"][0], "Email does not match");
         assert!(!clear_cookie);
@@ -282,7 +303,8 @@ mod tests {
         let mut presenter = DeletePresenter { body: body.clone() };
         presenter.on_failure("database error".into());
 
-        let (status, Json(json), clear_cookie) = body.lock().unwrap().take().expect("presenter wrote body");
+        let (status, Json(json), clear_cookie) =
+            body.lock().unwrap().take().expect("presenter wrote body");
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(json["errors"][0], "database error");
         assert!(!clear_cookie);

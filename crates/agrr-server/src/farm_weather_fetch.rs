@@ -10,25 +10,25 @@ use agrr_adapters_agrr::WeatherDaemonGateway;
 use agrr_adapters_sqlite::{
     FarmSqliteGateway, PendingFarmWeatherBackfillSqliteGateway, WeatherDataFarmSqliteGateway,
 };
-use agrr_domain::farm::interactors::PendingFarmWeatherBackfillInteractor;
 use agrr_domain::farm::calculators::FarmWeatherProgressCalculator;
 use agrr_domain::farm::dtos::{
     MarkFarmWeatherDataFailedInput, RecordFarmWeatherBlockCompletedInput,
     StartFarmWeatherDataFetchInput,
 };
+use agrr_domain::farm::interactors::PendingFarmWeatherBackfillInteractor;
 use agrr_domain::farm::interactors::{
     MarkFarmWeatherDataFailedInteractor, RecordFarmWeatherBlockCompletedInteractor,
     StartFarmWeatherDataFetchInteractor,
 };
-use agrr_domain::weather_data::interactors::FetchWeatherDataPerformError;
 use agrr_domain::shared::dtos::WeatherFetchDateBlock;
+use agrr_domain::shared::ports::ClockPort;
 use agrr_domain::shared::ports::FetchWeatherDataEnqueuePort;
 use agrr_domain::weather_data::dtos::FetchWeatherDataPerformInput;
 use agrr_domain::weather_data::gateways::{
     StartFarmWeatherDataFetchPort, StartedFarmWeatherFetchSnapshot,
 };
+use agrr_domain::weather_data::interactors::FetchWeatherDataPerformError;
 use agrr_domain::weather_data::interactors::FetchWeatherDataPerformInteractor;
-use agrr_domain::shared::ports::ClockPort;
 use agrr_domain::weather_data::ports::{
     FetchWeatherAdvancePhasePort, FetchWeatherDataJobPresenterPort, FetchWeatherPhase,
     RecordFarmWeatherBlockCompletedPort,
@@ -73,12 +73,7 @@ impl FetchWeatherDataEnqueuePort for FetchWeatherDataJobEnqueue {
                 Duration::from_secs(delay_secs),
                 move || {
                     run_farm_weather_fetch_block_sync(
-                        &state,
-                        farm_id,
-                        latitude,
-                        longitude,
-                        start_date,
-                        end_date,
+                        &state, farm_id, latitude, longitude, start_date, end_date,
                     );
                     true
                 },
@@ -131,8 +126,14 @@ impl RecordFarmWeatherBlockCompletedPort for RecordBlockAdapter<'_> {
         farm_id: i64,
         current_time: OffsetDateTime,
     ) -> Option<agrr_domain::weather_data::dtos::FarmWeatherProgressSnapshot> {
-        let interactor: RecordFarmWeatherBlockCompletedInteractor<'_, FarmSqliteGateway, CableFarmRefreshBroadcast> =
-            RecordFarmWeatherBlockCompletedInteractor::new(self.farm_gateway, Some(&self.broadcast));
+        let interactor: RecordFarmWeatherBlockCompletedInteractor<
+            '_,
+            FarmSqliteGateway,
+            CableFarmRefreshBroadcast,
+        > = RecordFarmWeatherBlockCompletedInteractor::new(
+            self.farm_gateway,
+            Some(&self.broadcast),
+        );
         let ts = current_time.unix_timestamp() as f64;
         let updated = interactor
             .call(RecordFarmWeatherBlockCompletedInput {
@@ -141,11 +142,13 @@ impl RecordFarmWeatherBlockCompletedPort for RecordBlockAdapter<'_> {
             })
             .ok()
             .flatten()?;
-        Some(agrr_domain::weather_data::dtos::FarmWeatherProgressSnapshot {
-            weather_data_progress: updated.weather_data_progress(),
-            weather_data_fetched_years: updated.weather_data_fetched_years.unwrap_or(0),
-            weather_data_total_years: updated.weather_data_total_years.unwrap_or(0),
-        })
+        Some(
+            agrr_domain::weather_data::dtos::FarmWeatherProgressSnapshot {
+                weather_data_progress: updated.weather_data_progress(),
+                weather_data_fetched_years: updated.weather_data_fetched_years.unwrap_or(0),
+                weather_data_total_years: updated.weather_data_total_years.unwrap_or(0),
+            },
+        )
     }
 }
 
@@ -160,12 +163,7 @@ pub async fn run_farm_weather_fetch_block(
     let state = state.clone();
     let _ = crate::jobs::run_blocking_in_span(move || {
         run_farm_weather_fetch_block_sync(
-            &state,
-            farm_id,
-            latitude,
-            longitude,
-            start_date,
-            end_date,
+            &state, farm_id, latitude, longitude, start_date, end_date,
         );
     })
     .await;
@@ -235,7 +233,11 @@ fn mark_farm_weather_fetch_failed(
             error_message,
         },
     ) {
-        tracing::warn!(farm_id, ?mark_err, "failed to mark farm weather data failed");
+        tracing::warn!(
+            farm_id,
+            ?mark_err,
+            "failed to mark farm weather data failed"
+        );
     }
 }
 
@@ -290,8 +292,7 @@ pub fn run_pending_farm_weather_backfill(state: &AppState) {
     let list_gateway = PendingFarmWeatherBackfillSqliteGateway::new(pool);
     let start_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
     let clock = SystemClock;
-    let interactor =
-        PendingFarmWeatherBackfillInteractor::new(&list_gateway, &start_fetch, &clock);
+    let interactor = PendingFarmWeatherBackfillInteractor::new(&list_gateway, &start_fetch, &clock);
     match interactor.call() {
         Ok(started) => {
             if started > 0 {

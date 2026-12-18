@@ -9,7 +9,6 @@ use agrr_domain::auth::ports::AuthUserLogoutOutputPort;
 use axum::{
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
     routing::{delete, get},
     Json, Router,
 };
@@ -53,52 +52,54 @@ fn mask_api_key(raw: &str) -> String {
     format!("{}****{}", &raw[..4], &raw[raw.len() - 4..])
 }
 
-async fn auth_logout(
-    State(state): State<AppState>,
-    jar: CookieJar,
-) -> impl IntoResponse {
-    let session_id = jar
-        .get("session_id")
-        .map(|c| c.value().to_string());
-    let authenticated = session_id.is_some();
-    let gateway = UserSessionRevocationSqliteGateway::new(state.sqlite.clone());
-    let mut presenter = LogoutPresenter;
-    let mut interactor = AuthUserLogoutInteractor::new(&mut presenter, &gateway);
-    interactor.call(authenticated, session_id.as_deref().unwrap_or(""));
-    let jar = jar.remove(Cookie::from("session_id"));
-    (
-        jar,
-        Json(serde_json::json!({"success": true})),
-    )
+async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let session_id = jar.get("session_id").map(|c| c.value().to_string());
+        let authenticated = session_id.is_some();
+        let gateway = UserSessionRevocationSqliteGateway::new(state.sqlite.clone());
+        let mut presenter = LogoutPresenter;
+        let mut interactor = AuthUserLogoutInteractor::new(&mut presenter, &gateway);
+        interactor.call(authenticated, session_id.as_deref().unwrap_or(""));
+        let jar = jar.remove(Cookie::from("session_id"));
+        (jar, Json(serde_json::json!({"success": true})))
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 async fn auth_me(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<Json<MeResponse>, (StatusCode, Json<serde_json::Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
-    let gateway = SessionUserReadSqliteGateway::new(state.sqlite.clone());
-    let row = gateway.find_by_id(user_id).map_err(|_| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
-    Ok(Json(MeResponse {
-        user: MeUser {
-            id: row.id,
-            name: row.name,
-            email: row.email,
-            avatar_url: row.avatar_url,
-            admin: row.admin,
-            api_key: row.api_key.as_deref().map(mask_api_key),
-        },
-    }))
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
+        let gateway = SessionUserReadSqliteGateway::new(state.sqlite.clone());
+        let row = gateway.find_by_id(user_id).map_err(|_| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
+        Ok(Json(MeResponse {
+            user: MeUser {
+                id: row.id,
+                name: row.name,
+                email: row.email,
+                avatar_url: row.avatar_url,
+                admin: row.admin,
+                api_key: row.api_key.as_deref().map(mask_api_key),
+            },
+        }))
+    })
+    .await
 }
 
 #[cfg(test)]

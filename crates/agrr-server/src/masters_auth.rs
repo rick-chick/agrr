@@ -68,7 +68,8 @@ pub fn resolve_masters_principal(
     query_api_key: Option<&str>,
 ) -> Result<SessionPrincipal, StatusCode> {
     let session_id = jar.get("session_id").map(|c| c.value().to_string());
-    let input = MastersApiCredentialsResolveInput::new(extract_api_key(headers, query_api_key), session_id);
+    let input =
+        MastersApiCredentialsResolveInput::new(extract_api_key(headers, query_api_key), session_id);
     let api_gw = ApiKeyPrincipalSqliteGateway::new(state.sqlite.clone());
     let session_gw = SessionCookiePrincipalSqliteGateway::new(state.sqlite.clone());
     let mut port = ResolvePort {
@@ -116,8 +117,7 @@ fn enforce_api_key_scopes(
     let Some(scopes) = principal.api_key_scopes.as_ref() else {
         return Ok(());
     };
-    let Some(requirement) =
-        MastersApiAccessRequirement::from_http(method.as_str(), path, query)
+    let Some(requirement) = MastersApiAccessRequirement::from_http(method.as_str(), path, query)
     else {
         return Ok(());
     };
@@ -140,21 +140,67 @@ where
         let jar = CookieJar::from_request_parts(parts, state)
             .await
             .map_err(|_| unauthorized())?;
-        let principal = resolve_masters_principal(&app_state, &jar, &parts.headers, None)
-            .map_err(|_| unauthorized())?;
-        enforce_api_key_scopes(
-            &principal,
-            &parts.method,
-            parts.uri.path(),
-            parts.uri.query(),
-        )?;
-        Ok(MastersUserId(principal.id))
+        let headers = parts.headers.clone();
+        let method = parts.method.clone();
+        let path = parts.uri.path().to_string();
+        let query = parts.uri.query().map(str::to_string);
+        crate::blocking::run_blocking_http_result(move || {
+            #[cfg(test)]
+            if tests::PANIC_MASTERS_BLOCKING.load(std::sync::atomic::Ordering::Relaxed) {
+                panic!("intentional masters auth panic");
+            }
+            let principal = resolve_masters_principal(&app_state, &jar, &headers, None)
+                .map_err(|_| unauthorized())?;
+            enforce_api_key_scopes(&principal, &method, &path, query.as_deref())?;
+            Ok(MastersUserId(principal.id))
+        })
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_app_state;
+    use agrr_adapters_sqlite::SqlitePool;
+    use axum::body::Body;
+    use axum::extract::FromRequestParts;
+    use axum::http::Request;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub(super) static PANIC_MASTERS_BLOCKING: AtomicBool = AtomicBool::new(false);
+
+    struct ResetPanicFlag;
+    impl Drop for ResetPanicFlag {
+        fn drop(&mut self) {
+            PANIC_MASTERS_BLOCKING.store(false, Ordering::Relaxed);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn from_request_parts_reports_blocking_panic_as_internal_error() {
+        let _reset = ResetPanicFlag;
+        PANIC_MASTERS_BLOCKING.store(true, Ordering::Relaxed);
+        let state = tokio::task::spawn_blocking(|| test_app_state(SqlitePool::new(":memory:")))
+            .await
+            .expect("app state");
+        let request = Request::builder()
+            .uri("/api/v1/masters/crops")
+            .body(Body::empty())
+            .expect("request");
+        let (mut parts, _) = request.into_parts();
+        let rejection = MastersUserId::from_request_parts(&mut parts, &state).await;
+        tokio::task::spawn_blocking(move || drop(state))
+            .await
+            .expect("drop app state");
+        match rejection {
+            Ok(_) => panic!("blocking panic must reject the extractor"),
+            Err(error) => {
+                assert_eq!(StatusCode::INTERNAL_SERVER_ERROR, error.0);
+                assert_eq!(error.1 .0["errors"][0], "internal server error");
+            }
+        }
+    }
 
     #[test]
     fn enforce_api_key_scopes_allows_session_principal() {
@@ -166,13 +212,10 @@ mod tests {
             anonymous: false,
             api_key_scopes: None,
         };
-        assert!(enforce_api_key_scopes(
-            &principal,
-            &Method::POST,
-            "/api/v1/masters/crops",
-            None
-        )
-        .is_ok());
+        assert!(
+            enforce_api_key_scopes(&principal, &Method::POST, "/api/v1/masters/crops", None)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -191,20 +234,13 @@ mod tests {
             anonymous: false,
             api_key_scopes: Some(vec!["masters:read".into()]),
         };
-        assert!(enforce_api_key_scopes(
-            &principal,
-            &Method::GET,
-            "/api/v1/masters/crops",
-            None
-        )
-        .is_ok());
-        assert!(enforce_api_key_scopes(
-            &principal,
-            &Method::POST,
-            "/api/v1/masters/crops",
-            None
-        )
-        .is_err());
+        assert!(
+            enforce_api_key_scopes(&principal, &Method::GET, "/api/v1/masters/crops", None).is_ok()
+        );
+        assert!(
+            enforce_api_key_scopes(&principal, &Method::POST, "/api/v1/masters/crops", None)
+                .is_err()
+        );
     }
 
     #[test]

@@ -42,90 +42,94 @@ async fn setup_proposal(
     Query(query): Query<SetupProposalQuery>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let mode = parse_setup_proposal_mode(&query.mode)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let mode = parse_setup_proposal_mode(&query.mode)?;
 
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let crop_gateway = CropSqliteGateway::new(pool.clone());
-    let blueprint_gateway = CropMastersTaskScheduleBlueprintSqliteGateway::new(pool.clone());
-    let agricultural_task_gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
-    let proposal_gateway = CropSetupProposalSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let crop_gateway = CropSqliteGateway::new(pool.clone());
+        let blueprint_gateway = CropMastersTaskScheduleBlueprintSqliteGateway::new(pool.clone());
+        let agricultural_task_gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
+        let proposal_gateway = CropSetupProposalSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
 
-    struct Port {
-        mode: CropSetupProposalMode,
-        resp: Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>,
-    }
-
-    impl CropSetupProposalOutputPort for Port {
-        fn on_dry_run_success(&mut self, normalized: Value) {
-            self.resp = Some(Ok((
-                StatusCode::OK,
-                Json(json!({
-                    "mode": "dry_run",
-                    "valid": true,
-                    "normalized": normalized,
-                })),
-            )));
+        struct Port {
+            mode: CropSetupProposalMode,
+            resp: Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>,
         }
 
-        fn on_validation_failure(&mut self, errors: Vec<CropSetupProposalValidationError>) {
-            let mode_label = match self.mode {
-                CropSetupProposalMode::DryRun => "dry_run",
-                CropSetupProposalMode::Apply => "apply",
-            };
-            self.resp = Some(Ok((
-                StatusCode::OK,
-                Json(json!({
-                    "mode": mode_label,
-                    "valid": false,
-                    "errors": errors_to_json(&errors),
-                })),
-            )));
+        impl CropSetupProposalOutputPort for Port {
+            fn on_dry_run_success(&mut self, normalized: Value) {
+                self.resp = Some(Ok((
+                    StatusCode::OK,
+                    Json(json!({
+                        "mode": "dry_run",
+                        "valid": true,
+                        "normalized": normalized,
+                    })),
+                )));
+            }
+
+            fn on_validation_failure(&mut self, errors: Vec<CropSetupProposalValidationError>) {
+                let mode_label = match self.mode {
+                    CropSetupProposalMode::DryRun => "dry_run",
+                    CropSetupProposalMode::Apply => "apply",
+                };
+                self.resp = Some(Ok((
+                    StatusCode::OK,
+                    Json(json!({
+                        "mode": mode_label,
+                        "valid": false,
+                        "errors": errors_to_json(&errors),
+                    })),
+                )));
+            }
+
+            fn on_apply_success(
+                &mut self,
+                result: CropSetupProposalApplyResult,
+                normalized: Value,
+            ) {
+                self.resp = Some(Ok((
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "mode": "apply",
+                        "valid": true,
+                        "normalized": normalized,
+                        "result": {
+                            "stage_ids": result.stage_ids,
+                            "agricultural_task_ids": result.agricultural_task_ids,
+                            "blueprint_ids": result.blueprint_ids,
+                        }
+                    })),
+                )));
+            }
+
+            fn on_crop_not_found(&mut self) {
+                let (status, body) = setup_proposal_crop_not_found();
+                self.resp = Some(Err((status, Json(body))));
+            }
         }
 
-        fn on_apply_success(&mut self, result: CropSetupProposalApplyResult, normalized: Value) {
-            self.resp = Some(Ok((
-                StatusCode::CREATED,
-                Json(json!({
-                    "mode": "apply",
-                    "valid": true,
-                    "normalized": normalized,
-                    "result": {
-                        "stage_ids": result.stage_ids,
-                        "agricultural_task_ids": result.agricultural_task_ids,
-                        "blueprint_ids": result.blueprint_ids,
-                    }
-                })),
-            )));
-        }
+        let mut port = Port { mode, resp: None };
+        let mut interactor = CropSetupProposalInteractor::new(
+            &mut port,
+            &crop_gateway,
+            &blueprint_gateway,
+            &agricultural_task_gateway,
+            &proposal_gateway,
+            &user_lookup,
+            &scope_gateway,
+        );
 
-        fn on_crop_not_found(&mut self) {
-            let (status, body) = setup_proposal_crop_not_found();
-            self.resp = Some(Err((status, Json(body))));
-        }
-    }
+        interactor
+            .call(CropSetupProposalInput::new(user_id, crop_id, mode, body))
+            .map_err(|_| internal_error())?;
 
-    let mut port = Port {
-        mode,
-        resp: None,
-    };
-    let mut interactor = CropSetupProposalInteractor::new(
-        &mut port,
-        &crop_gateway,
-        &blueprint_gateway,
-        &agricultural_task_gateway,
-        &proposal_gateway,
-        &user_lookup,
-        &scope_gateway,
-    );
-
-    interactor
-        .call(CropSetupProposalInput::new(user_id, crop_id, mode, body))
-        .map_err(|_| internal_error())?;
-
-    port.resp.unwrap_or(Err(internal_error()))
+        port.resp.unwrap_or(Err(internal_error()))
+    })
+    .await
 }
 
 fn parse_setup_proposal_mode(
@@ -147,10 +151,7 @@ fn setup_proposal_invalid_mode() -> (StatusCode, Json<Value>) {
 }
 
 fn setup_proposal_crop_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["crop not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["crop not found"]}))
 }
 
 fn errors_to_json(errors: &[CropSetupProposalValidationError]) -> Vec<Value> {
@@ -185,7 +186,7 @@ mod tests {
     fn parse_setup_proposal_mode_rejects_unknown_with_422() {
         let err = parse_setup_proposal_mode("preview").unwrap_err();
         assert_eq!(err.0, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(err.1.0["errors"][0], "mode must be dry_run or apply");
+        assert_eq!(err.1 .0["errors"][0], "mode must be dry_run or apply");
     }
 
     #[test]

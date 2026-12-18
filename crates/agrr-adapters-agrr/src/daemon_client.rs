@@ -1,5 +1,5 @@
-use std::path::{Path, PathBuf};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -60,9 +60,7 @@ impl AgrrDaemonClient {
     pub fn execute_daemon_args(&self, args: &[String]) -> Result<Value, AgrrDaemonError> {
         let run = || self.execute_daemon_args_sync(args);
         match tokio::runtime::Handle::try_current() {
-            Ok(handle)
-                if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread =>
-            {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
                 tokio::task::block_in_place(run)
             }
             _ => run(),
@@ -76,9 +74,9 @@ impl AgrrDaemonClient {
         const REQUEST_RETRY_MS: u64 = 100;
 
         let request = serde_json::json!({ "args": args });
-        let line = serde_json::to_string(&request).map_err(|e| AgrrDaemonError::Io(
-            std::io::Error::new(std::io::ErrorKind::InvalidData, e),
-        ))?;
+        let line = serde_json::to_string(&request).map_err(|e| {
+            AgrrDaemonError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        })?;
 
         let mut last_err = AgrrDaemonError::NotRunning(self.socket_path.display().to_string());
         for attempt in 0..request_retries {
@@ -108,9 +106,8 @@ impl AgrrDaemonClient {
             use std::io::{Read, Write};
             use std::os::unix::net::UnixStream as StdUnixStream;
 
-            let mut stream = StdUnixStream::connect(&self.socket_path).map_err(|_| {
-                AgrrDaemonError::NotRunning(self.socket_path.display().to_string())
-            })?;
+            let mut stream = StdUnixStream::connect(&self.socket_path)
+                .map_err(|_| AgrrDaemonError::NotRunning(self.socket_path.display().to_string()))?;
             stream.write_all(line.as_bytes())?;
             stream.write_all(b"\n")?;
             let mut buf = Vec::new();
@@ -133,9 +130,9 @@ impl AgrrDaemonClient {
     }
 
     pub async fn execute_json_command(&self, line: &str) -> Result<String, AgrrDaemonError> {
-        let mut stream = UnixStream::connect(&self.socket_path).await.map_err(|_| {
-            AgrrDaemonError::NotRunning(self.socket_path.display().to_string())
-        })?;
+        let mut stream = UnixStream::connect(&self.socket_path)
+            .await
+            .map_err(|_| AgrrDaemonError::NotRunning(self.socket_path.display().to_string()))?;
         stream.write_all(line.as_bytes()).await?;
         stream.write_all(b"\n").await?;
         let mut buf = Vec::new();
@@ -261,9 +258,7 @@ mod tests {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         accept_count_bg.fetch_add(1, Ordering::AcqRel);
-                        stream
-                            .set_nonblocking(false)
-                            .expect("set blocking stream");
+                        stream.set_nonblocking(false).expect("set blocking stream");
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         let mut reader = BufReader::new(stream);
                         let mut line = String::new();
@@ -291,8 +286,10 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("agrr.sock");
-        let (accept_count, stop, handle) =
-            spawn_counting_unix_server(path.clone(), r#"{"exit_code":0,"stdout":"ok","stderr":""}"#);
+        let (accept_count, stop, handle) = spawn_counting_unix_server(
+            path.clone(),
+            r#"{"exit_code":0,"stdout":"ok","stderr":""}"#,
+        );
 
         let client = AgrrDaemonClient::new(&path).with_request_retries(1);
         let value = client
@@ -335,8 +332,10 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("agrr_current_thread.sock");
-        let (accept_count, stop, handle) =
-            spawn_counting_unix_server(path.clone(), r#"{"exit_code":0,"stdout":"ok","stderr":""}"#);
+        let (accept_count, stop, handle) = spawn_counting_unix_server(
+            path.clone(),
+            r#"{"exit_code":0,"stdout":"ok","stderr":""}"#,
+        );
 
         let client = AgrrDaemonClient::new(&path).with_request_retries(1);
         let value = client
@@ -357,13 +356,43 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("agrr_multi_thread.sock");
-        let (accept_count, stop, handle) =
-            spawn_counting_unix_server(path.clone(), r#"{"exit_code":0,"stdout":"ok","stderr":""}"#);
+        let (accept_count, stop, handle) = spawn_counting_unix_server(
+            path.clone(),
+            r#"{"exit_code":0,"stdout":"ok","stderr":""}"#,
+        );
 
         let client = AgrrDaemonClient::new(&path).with_request_retries(1);
         let value = client
             .execute_daemon_args(&["ping".to_string()])
             .expect("daemon response inside multi_thread runtime");
+
+        stop.store(true, Ordering::Release);
+        handle.join().expect("join server");
+
+        assert_eq!(value["exit_code"], 0);
+        assert_eq!(1, accept_count.load(Ordering::Acquire));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[cfg(unix)]
+    async fn execute_daemon_args_from_spawn_blocking_does_not_panic() {
+        use std::sync::atomic::Ordering;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("agrr_spawn_blocking.sock");
+        let (accept_count, stop, handle) = spawn_counting_unix_server(
+            path.clone(),
+            r#"{"exit_code":0,"stdout":"ok","stderr":""}"#,
+        );
+
+        let value = tokio::task::spawn_blocking(move || {
+            AgrrDaemonClient::new(&path)
+                .with_request_retries(1)
+                .execute_daemon_args(&["ping".to_string()])
+        })
+        .await
+        .expect("spawn_blocking join")
+        .expect("daemon response from blocking thread");
 
         stop.store(true, Ordering::Release);
         handle.join().expect("join server");

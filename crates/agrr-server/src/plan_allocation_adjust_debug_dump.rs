@@ -14,9 +14,7 @@ use crate::runtime_env;
 pub fn project_root() -> PathBuf {
     std::env::var("AGRR_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-        })
+        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 /// Production → null; otherwise file gateway under `tmp/debug`.

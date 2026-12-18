@@ -95,6 +95,7 @@ pub fn shared_job_runtime_handle() -> Handle {
                 .max(2);
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(worker_threads)
+                .max_blocking_threads(crate::blocking::MAX_BLOCKING_THREADS)
                 .thread_name("agrr-job-worker")
                 .enable_all()
                 .build()
@@ -158,7 +159,11 @@ impl JobChainDispatcher {
                 for step in steps {
                     info!(step = step.name, "job chain step start");
                     let continue_chain = (step.run)().await;
-                    info!(step = step.name, continue = continue_chain, "job chain step done");
+                    info!(
+                        step = step.name,
+                        continue = continue_chain,
+                        "job chain step done"
+                    );
                     if !continue_chain {
                         break;
                     }
@@ -180,8 +185,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
     use std::thread;
+    use std::time::{Duration, Instant};
 
     fn sleep_step(name: &'static str, millis: u64) -> JobStep {
         JobStep {
@@ -255,7 +260,8 @@ mod tests {
         dispatcher.enqueue_chain(vec![flag_step("fast_plan_fetch", fast_chain_done.clone())]);
 
         assert!(
-            wait_until(Duration::from_millis(200), || fast_chain_done.load(Ordering::SeqCst)),
+            wait_until(Duration::from_millis(200), || fast_chain_done
+                .load(Ordering::SeqCst)),
             "fast chain should finish while slow chain is still on its first step"
         );
         assert!(
@@ -263,7 +269,8 @@ mod tests {
             "slow chain must not have reached its second step yet"
         );
         assert!(
-            wait_until(Duration::from_secs(2), || slow_chain_done.load(Ordering::SeqCst)),
+            wait_until(Duration::from_secs(2), || slow_chain_done
+                .load(Ordering::SeqCst)),
             "slow chain should eventually complete"
         );
     }
@@ -296,7 +303,8 @@ mod tests {
             "second chain should wait for first chain to release the semaphore"
         );
         assert!(
-            wait_until(Duration::from_secs(2), || second_started.load(Ordering::SeqCst)),
+            wait_until(Duration::from_secs(2), || second_started
+                .load(Ordering::SeqCst)),
             "second chain should run after first chain completes"
         );
     }
@@ -321,11 +329,13 @@ mod tests {
             "hold must stay alive while chain steps are running"
         );
         assert!(
-            !wait_until(Duration::from_millis(50), || !hold_alive.load(Ordering::SeqCst)),
+            !wait_until(Duration::from_millis(50), || !hold_alive
+                .load(Ordering::SeqCst)),
             "hold must not drop before chain steps finish"
         );
         assert!(
-            wait_until(Duration::from_secs(2), || !hold_alive.load(Ordering::SeqCst)),
+            wait_until(Duration::from_secs(2), || !hold_alive
+                .load(Ordering::SeqCst)),
             "hold must drop after all chain steps complete"
         );
     }
@@ -352,7 +362,8 @@ mod tests {
         ]);
 
         assert!(
-            !wait_until(Duration::from_millis(100), || second_ran.load(Ordering::SeqCst)),
+            !wait_until(Duration::from_millis(100), || second_ran
+                .load(Ordering::SeqCst)),
             "second step should not run while first is still sleeping"
         );
         assert!(
@@ -387,7 +398,8 @@ mod tests {
         }
 
         assert!(
-            wait_until(Duration::from_secs(2), || ids.lock().expect("lock").len() == 3),
+            wait_until(Duration::from_secs(2), || ids.lock().expect("lock").len()
+                == 3),
             "all 3 dispatchers should execute their step"
         );
         let recorded = ids.lock().expect("lock");
@@ -432,14 +444,18 @@ mod tests {
             run: Arc::new(move || {
                 let observed_in = Arc::clone(&observed_in);
                 Box::pin(async move {
-                    *observed_in.lock().expect("lock") = Some(tokio::runtime::Handle::current().id());
+                    *observed_in.lock().expect("lock") =
+                        Some(tokio::runtime::Handle::current().id());
                     true
                 })
             }),
         }]);
 
         assert!(
-            wait_until(Duration::from_secs(2), || observed.lock().expect("lock").is_some()),
+            wait_until(Duration::from_secs(2), || observed
+                .lock()
+                .expect("lock")
+                .is_some()),
             "step must run on supplied handle"
         );
         assert_eq!(Some(expected_id), *observed.lock().expect("lock"));
@@ -468,7 +484,8 @@ mod tests {
         }
 
         assert!(
-            wait_until(Duration::from_secs(1), || started.load(Ordering::Acquire) == 2),
+            wait_until(Duration::from_secs(1), || started.load(Ordering::Acquire)
+                == 2),
             "both slow weather chains must start"
         );
 
@@ -481,7 +498,8 @@ mod tests {
         })]);
 
         assert!(
-            wait_until(Duration::from_millis(120), || opt_done.load(Ordering::Acquire)),
+            wait_until(Duration::from_millis(120), || opt_done
+                .load(Ordering::Acquire)),
             "optimization dispatcher was starved by 2 blocking weather chains (elapsed: {:?})",
             opt_start.elapsed()
         );
@@ -517,7 +535,8 @@ mod tests {
         }
 
         assert!(
-            wait_until(Duration::from_secs(2), || completed.load(Ordering::Acquire) == 5),
+            wait_until(Duration::from_secs(2), || completed.load(Ordering::Acquire)
+                == 5),
             "all 5 chains must finish"
         );
         assert_eq!(
@@ -546,7 +565,8 @@ mod tests {
         );
 
         assert!(
-            wait_until(Duration::from_secs(2), || !hold_alive.load(Ordering::SeqCst)),
+            wait_until(Duration::from_secs(2), || !hold_alive
+                .load(Ordering::SeqCst)),
             "chain must finish and release hold even after a blocking step panic"
         );
         assert!(

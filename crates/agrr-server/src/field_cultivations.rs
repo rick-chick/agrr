@@ -5,16 +5,16 @@ use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{FieldCultivationClimateSourceSqliteGateway, UserLookupSqliteGateway};
 use agrr_domain::field_cultivation::dtos::FieldCultivationApiSummary;
-use agrr_domain::field_cultivation::interactors::FieldCultivationShowInteractor;
-use agrr_domain::field_cultivation::ports::FieldCultivationApiShowOutputPort;
-use agrr_domain::shared::dtos::Error;
-use agrr_domain::shared::exceptions::RecordNotFoundError;
-use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
 use agrr_domain::field_cultivation::dtos::FieldCultivationApiUpdateInput;
+use agrr_domain::field_cultivation::interactors::FieldCultivationShowInteractor;
 use agrr_domain::field_cultivation::interactors::FieldCultivationUpdateInteractor;
+use agrr_domain::field_cultivation::ports::FieldCultivationApiShowOutputPort;
 use agrr_domain::field_cultivation::ports::{
     FieldCultivationApiUpdateOutputPort, FieldCultivationUpdateFailure,
 };
+use agrr_domain::shared::dtos::Error;
+use agrr_domain::shared::exceptions::RecordNotFoundError;
+use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
 use axum::{
     extract::{Path, State},
     http::HeaderMap,
@@ -26,11 +26,10 @@ use serde::Serialize;
 use time::Date;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/api/v1/plans/field_cultivations/{id}",
-            get(show_field_cultivation).patch(update_field_cultivation),
-        )
+    Router::new().route(
+        "/api/v1/plans/field_cultivations/{id}",
+        get(show_field_cultivation).patch(update_field_cultivation),
+    )
 }
 
 pub fn public_routes() -> Router<AppState> {
@@ -93,47 +92,53 @@ async fn show_field_cultivation(
     jar: CookieJar,
     Path(id): Path<i64>,
 ) -> Result<Json<FieldCultivationShowItem>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
 
-    let pool = state.sqlite.clone();
-    let gateway =
-        FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = ShowPresenter { body: None };
+        let pool = state.sqlite.clone();
+        let gateway = FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = ShowPresenter { body: None };
 
-    let mut interactor =
-        FieldCultivationShowInteractor::with_user(&mut presenter, &gateway, user_id, &user_lookup);
-    if let Err(err) = interactor.call(id) {
-        if err.downcast_ref::<RecordNotFoundError>().is_some()
-            || err.downcast_ref::<PolicyPermissionDenied>().is_some()
-        {
+        let mut interactor = FieldCultivationShowInteractor::with_user(
+            &mut presenter,
+            &gateway,
+            user_id,
+            &user_lookup,
+        );
+        if let Err(err) = interactor.call(id) {
+            if err.downcast_ref::<RecordNotFoundError>().is_some()
+                || err.downcast_ref::<PolicyPermissionDenied>().is_some()
+            {
+                return Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"errors": ["not found"]})),
+                ));
+            }
             return Err((
-                axum::http::StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"errors": ["not found"]})),
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
             ));
         }
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["internal"]})),
-        ));
-    }
 
-    match presenter.body {
-        Some(ShowOutcome::Success(item)) => Ok(Json(item)),
-        Some(ShowOutcome::NotFound) => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"errors": ["not found"]})),
-        )),
-        None => Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["no response"]})),
-        )),
-    }
+        match presenter.body {
+            Some(ShowOutcome::Success(item)) => Ok(Json(item)),
+            Some(ShowOutcome::NotFound) => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"errors": ["not found"]})),
+            )),
+            None => Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["no response"]})),
+            )),
+        }
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -159,7 +164,10 @@ enum UpdateOutcome {
 }
 
 impl FieldCultivationApiUpdateOutputPort for UpdatePresenter {
-    fn on_success(&mut self, dto: agrr_domain::field_cultivation::dtos::FieldCultivationApiUpdateOutput) {
+    fn on_success(
+        &mut self,
+        dto: agrr_domain::field_cultivation::dtos::FieldCultivationApiUpdateOutput,
+    ) {
         self.body = Some(UpdateOutcome::Success(serde_json::json!({
             "success": true,
             "field_cultivation": {
@@ -175,7 +183,9 @@ impl FieldCultivationApiUpdateOutputPort for UpdatePresenter {
             FieldCultivationUpdateFailure::Message(err) if err.message == "Forbidden" => {
                 Some(UpdateOutcome::Forbidden)
             }
-            FieldCultivationUpdateFailure::Message(err) => Some(UpdateOutcome::NotFound(err.message)),
+            FieldCultivationUpdateFailure::Message(err) => {
+                Some(UpdateOutcome::NotFound(err.message))
+            }
             FieldCultivationUpdateFailure::RecordInvalid(invalid) => {
                 Some(UpdateOutcome::Invalid(invalid.flatten_error_messages()))
             }
@@ -213,83 +223,86 @@ async fn update_field_cultivation(
     Path(id): Path<i64>,
     Json(body): Json<UpdateFieldCultivationBody>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
 
-    let pool = state.sqlite.clone();
-    let gateway =
-        FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = crate::adapters::PassthroughTranslator;
-    let mut presenter = UpdatePresenter { body: None };
+        let pool = state.sqlite.clone();
+        let gateway = FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = crate::adapters::PassthroughTranslator;
+        let mut presenter = UpdatePresenter { body: None };
 
-    let mut interactor = FieldCultivationUpdateInteractor::with_user(
-        &mut presenter,
-        &gateway,
-        user_id,
-        &user_lookup,
-        Some(&translator),
-    );
-    let input = FieldCultivationApiUpdateInput {
-        field_cultivation_id: id,
-        start_date: body.field_cultivation.start_date,
-        completion_date: body.field_cultivation.completion_date,
-        public_plan: false,
-        public_session_id: None,
-    };
-    interactor.call(input).map_err(|_| {
-        (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["internal"]})),
-        )
-    })?;
+        let mut interactor = FieldCultivationUpdateInteractor::with_user(
+            &mut presenter,
+            &gateway,
+            user_id,
+            &user_lookup,
+            Some(&translator),
+        );
+        let input = FieldCultivationApiUpdateInput {
+            field_cultivation_id: id,
+            start_date: body.field_cultivation.start_date,
+            completion_date: body.field_cultivation.completion_date,
+            public_plan: false,
+            public_session_id: None,
+        };
+        interactor.call(input).map_err(|_| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
+            )
+        })?;
 
-    map_update_outcome(presenter)
+        map_update_outcome(presenter)
+    })
+    .await
 }
 
 async fn show_public_field_cultivation(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<FieldCultivationShowItem>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    let pool = state.sqlite.clone();
-    let gateway =
-        FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
-    let mut presenter = ShowPresenter { body: None };
-    let mut interactor =
-        FieldCultivationShowInteractor::<_, _, UserLookupSqliteGateway>::new(
+    crate::blocking::run_blocking_http_result(move || {
+        let pool = state.sqlite.clone();
+        let gateway = FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
+        let mut presenter = ShowPresenter { body: None };
+        let mut interactor = FieldCultivationShowInteractor::<_, _, UserLookupSqliteGateway>::new(
             &mut presenter,
             &gateway,
         );
-    if let Err(err) = interactor.call(id) {
-        if err.downcast_ref::<RecordNotFoundError>().is_some()
-            || err.downcast_ref::<PolicyPermissionDenied>().is_some()
-        {
+        if let Err(err) = interactor.call(id) {
+            if err.downcast_ref::<RecordNotFoundError>().is_some()
+                || err.downcast_ref::<PolicyPermissionDenied>().is_some()
+            {
+                return Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"errors": ["not found"]})),
+                ));
+            }
             return Err((
-                axum::http::StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"errors": ["not found"]})),
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
             ));
         }
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["internal"]})),
-        ));
-    }
 
-    match presenter.body {
-        Some(ShowOutcome::Success(item)) => Ok(Json(item)),
-        Some(ShowOutcome::NotFound) => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"errors": ["not found"]})),
-        )),
-        None => Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["no response"]})),
-        )),
-    }
+        match presenter.body {
+            Some(ShowOutcome::Success(item)) => Ok(Json(item)),
+            Some(ShowOutcome::NotFound) => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"errors": ["not found"]})),
+            )),
+            None => Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["no response"]})),
+            )),
+        }
+    })
+    .await
 }
 
 async fn update_public_field_cultivation(
@@ -299,31 +312,33 @@ async fn update_public_field_cultivation(
     Path(id): Path<i64>,
     Json(body): Json<UpdateFieldCultivationBody>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    let pool = state.sqlite.clone();
-    let gateway =
-        FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
-    let mut presenter = UpdatePresenter { body: None };
-    let mut interactor = FieldCultivationUpdateInteractor::<
-        _,
-        _,
-        UserLookupSqliteGateway,
-        crate::adapters::PassthroughTranslator,
-    >::new(&mut presenter, &gateway);
-    let input = FieldCultivationApiUpdateInput {
-        field_cultivation_id: id,
-        start_date: body.field_cultivation.start_date,
-        completion_date: body.field_cultivation.completion_date,
-        public_plan: true,
-        public_session_id: extract_public_plan_session(&headers, &jar),
-    };
-    interactor.call(input).map_err(|_| {
-        (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["internal"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let pool = state.sqlite.clone();
+        let gateway = FieldCultivationClimateSourceSqliteGateway::new(pool.database_path());
+        let mut presenter = UpdatePresenter { body: None };
+        let mut interactor = FieldCultivationUpdateInteractor::<
+            _,
+            _,
+            UserLookupSqliteGateway,
+            crate::adapters::PassthroughTranslator,
+        >::new(&mut presenter, &gateway);
+        let input = FieldCultivationApiUpdateInput {
+            field_cultivation_id: id,
+            start_date: body.field_cultivation.start_date,
+            completion_date: body.field_cultivation.completion_date,
+            public_plan: true,
+            public_session_id: extract_public_plan_session(&headers, &jar),
+        };
+        interactor.call(input).map_err(|_| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
+            )
+        })?;
 
-    map_update_outcome(presenter)
+        map_update_outcome(presenter)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -350,7 +365,8 @@ mod tests {
         let presenter = UpdatePresenter {
             body: Some(UpdateOutcome::Forbidden),
         };
-        let err = map_update_outcome(presenter).expect_err("forbidden must not return success JSON");
+        let err =
+            map_update_outcome(presenter).expect_err("forbidden must not return success JSON");
         assert_eq!(err.0, StatusCode::FORBIDDEN);
         assert_eq!(err.1 .0["success"], false);
         assert_eq!(err.1 .0["errors"][0], "forbidden");
@@ -361,7 +377,8 @@ mod tests {
         let presenter = UpdatePresenter {
             body: Some(UpdateOutcome::NotFound("plans.errors.not_found".into())),
         };
-        let err = map_update_outcome(presenter).expect_err("not found must not return success JSON");
+        let err =
+            map_update_outcome(presenter).expect_err("not found must not return success JSON");
         assert_eq!(err.0, StatusCode::NOT_FOUND);
         assert_eq!(err.1 .0["errors"][0], "plans.errors.not_found");
     }

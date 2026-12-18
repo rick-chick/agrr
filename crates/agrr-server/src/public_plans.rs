@@ -3,27 +3,28 @@
 use crate::adapters::{NoopLogger, SystemClock};
 use crate::add_crop_support::AddCropCropResolvePublic;
 use crate::cultivation_plans_mutations::{
-    run_add_crop, run_add_field, run_remove_field, run_adjust_plan, AddCropBody, AddFieldBody,
+    run_add_crop, run_add_field, run_adjust_plan, run_remove_field, AddCropBody, AddFieldBody,
     AdjustBody,
 };
 use crate::optimization_job_chain::enqueue_private_plan_optimization_chain;
 use crate::public_plan_session::public_mutation_auth;
-use crate::state::AppState;
 use crate::public_plan_task_schedule_preview_json::to_json_body as task_schedule_preview_to_json;
+use crate::state::AppState;
 use crate::workbench_payload;
 use agrr_adapters_sqlite::{
-    CropRowsAvailablePublicSqliteGateway, CropSqliteGateway, CultivationPlanFieldMutationSqliteGateway,
-    CultivationPlanPlanCropSqliteGateway, CultivationPlanPrivateSnapshotReadSqliteGateway,
+    CropRowsAvailablePublicSqliteGateway, CropSqliteGateway,
+    CultivationPlanFieldMutationSqliteGateway, CultivationPlanPlanCropSqliteGateway,
+    CultivationPlanPrivateSnapshotReadSqliteGateway,
     CultivationPlanRestPlanReadDomainSqliteGateway, CultivationPlanRestPlanReadSqliteGateway,
     CultivationPlanSqliteGateway, FarmSqliteGateway, PublicPlanCropSqliteGateway,
     PublicPlanSqliteGateway,
 };
 use agrr_domain::crop::entities::CropEntity;
 use agrr_domain::crop::gateways::CropGateway;
+use agrr_domain::cultivation_plan::dtos::PublicPlanTaskSchedulePreview;
 use agrr_domain::cultivation_plan::dtos::{
     CultivationPlanInitCrop, CultivationPlanInitFarm, CultivationPlanRestAuth,
 };
-use agrr_domain::cultivation_plan::dtos::PublicPlanTaskSchedulePreview;
 use agrr_domain::cultivation_plan::interactors::{
     CultivationPlanInitializeInteractor, PublicPlanTaskSchedulePreviewInteractor,
     RetrieveCultivationPlanInteractor,
@@ -38,13 +39,15 @@ use agrr_domain::public_plan::catalog::FarmSizeCatalog;
 use agrr_domain::public_plan::dtos::{
     PublicPlanCreateInput, PublicPlanCreateNoCropsViewContext, PublicPlanCreateOutput,
 };
+use agrr_domain::public_plan::dtos::{PublicPlanCrop, PublicPlanFarm};
 use agrr_domain::public_plan::gateways::PublicPlanOptimizationJobChainGateway;
-use agrr_domain::public_plan::interactors::{PublicPlanCreateInteractor, PublicPlanWizardCropsInteractor};
+use agrr_domain::public_plan::interactors::{
+    PublicPlanCreateInteractor, PublicPlanWizardCropsInteractor,
+};
 use agrr_domain::public_plan::ports::{
     PlanInitializerPort, PlanInitializerResult, PublicPlanCreateOutputPort,
     PublicPlanWizardCropsOutputPort,
 };
-use agrr_domain::public_plan::dtos::{PublicPlanCrop, PublicPlanFarm};
 use agrr_domain::shared::dtos::Error;
 use axum::{
     extract::{Path, Query, State},
@@ -102,16 +105,18 @@ async fn public_add_crop(
     Path(plan_id): Path<i64>,
     Json(body): Json<AddCropBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let pool = state.sqlite.clone();
-    let crop_gateway = CropSqliteGateway::new(pool);
-    let crop_resolve = AddCropCropResolvePublic::new(&crop_gateway);
-    run_add_crop(
-        &state,
-        public_mutation_auth(&headers, &jar),
-        plan_id,
-        body,
-        crop_resolve,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        let pool = state.sqlite.clone();
+        let crop_gateway = CropSqliteGateway::new(pool);
+        let crop_resolve = AddCropCropResolvePublic::new(&crop_gateway);
+        run_add_crop(
+            &state,
+            public_mutation_auth(&headers, &jar),
+            plan_id,
+            body,
+            crop_resolve,
+        )
+    })
     .await
 }
 
@@ -122,12 +127,9 @@ async fn public_add_field(
     Path(plan_id): Path<i64>,
     Json(body): Json<AddFieldBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    run_add_field(
-        &state,
-        public_mutation_auth(&headers, &jar),
-        plan_id,
-        body,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        run_add_field(&state, public_mutation_auth(&headers, &jar), plan_id, body)
+    })
     .await
 }
 
@@ -137,12 +139,14 @@ async fn public_remove_field(
     jar: CookieJar,
     Path((plan_id, field_id)): Path<(i64, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    run_remove_field(
-        &state,
-        public_mutation_auth(&headers, &jar),
-        plan_id,
-        &field_id,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        run_remove_field(
+            &state,
+            public_mutation_auth(&headers, &jar),
+            plan_id,
+            &field_id,
+        )
+    })
     .await
 }
 
@@ -248,33 +252,40 @@ impl FarmListReferenceForRegionOutputPort for FarmsPresenter {
 async fn wizard_farms(
     State(state): State<AppState>,
     Query(query): Query<RegionQuery>,
-) -> impl IntoResponse {
-    let region = region_from_query(&query);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool);
-    let logger = NoopLogger;
-    let mut presenter = FarmsPresenter { body: None };
-    let mut interactor =
-        FarmListReferenceForRegionInteractor::new(&mut presenter, &gateway, &logger);
-    if interactor.call(&region).is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["internal"]})),
-        );
-    }
-    match presenter.body {
-        Some(FarmsOutcome::Success(farms)) => {
-            let payload: Vec<Value> = farms.iter().map(farm_json).collect();
-            (StatusCode::OK, Json(json!(payload)))
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let region = region_from_query(&query);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool);
+        let logger = NoopLogger;
+        let mut presenter = FarmsPresenter { body: None };
+        let mut interactor =
+            FarmListReferenceForRegionInteractor::new(&mut presenter, &gateway, &logger);
+        if interactor.call(&region).is_err() {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            );
         }
-        Some(FarmsOutcome::Failure(msg)) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": [msg]})),
-        ),
-        None => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        ),
+        match presenter.body {
+            Some(FarmsOutcome::Success(farms)) => {
+                let payload: Vec<Value> = farms.iter().map(farm_json).collect();
+                (StatusCode::OK, Json(json!(payload)))
+            }
+            Some(FarmsOutcome::Failure(msg)) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": [msg]})),
+            ),
+            None => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            ),
+        }
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
 }
 
@@ -309,44 +320,51 @@ impl PublicPlanWizardCropsOutputPort for WizardCropsPresenter {
 async fn wizard_crops(
     State(state): State<AppState>,
     Query(query): Query<WizardCropsQuery>,
-) -> impl IntoResponse {
-    let pool = state.sqlite.clone();
-    let farm_gateway = FarmSqliteGateway::new(pool.clone());
-    let crop_gateway = CropSqliteGateway::new(pool);
-    let logger = NoopLogger;
-    let mut presenter = WizardCropsPresenter { body: None };
-    let mut interactor = PublicPlanWizardCropsInteractor::new(
-        &mut presenter,
-        &farm_gateway,
-        &crop_gateway,
-        &logger,
-    );
-    if interactor.call(query.farm_id).is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["internal"]})),
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let pool = state.sqlite.clone();
+        let farm_gateway = FarmSqliteGateway::new(pool.clone());
+        let crop_gateway = CropSqliteGateway::new(pool);
+        let logger = NoopLogger;
+        let mut presenter = WizardCropsPresenter { body: None };
+        let mut interactor = PublicPlanWizardCropsInteractor::new(
+            &mut presenter,
+            &farm_gateway,
+            &crop_gateway,
+            &logger,
         );
-    }
-    match presenter.body {
-        Some(WizardCropsOutcome::Success(crops)) => {
-            let payload: Vec<Value> = crops.iter().map(crop_json).collect();
-            (StatusCode::OK, Json(json!(payload)))
+        if interactor.call(query.farm_id).is_err() {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            );
         }
-        Some(WizardCropsOutcome::FarmNotFound) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "errors": ["api.errors.common.farm_not_found"],
-                "error_key": "api.errors.common.farm_not_found"
-            })),
-        ),
-        Some(WizardCropsOutcome::Failure(msg)) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": [msg]})),
-        ),
-        None => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        ),
+        match presenter.body {
+            Some(WizardCropsOutcome::Success(crops)) => {
+                let payload: Vec<Value> = crops.iter().map(crop_json).collect();
+                (StatusCode::OK, Json(json!(payload)))
+            }
+            Some(WizardCropsOutcome::FarmNotFound) => (
+                StatusCode::NOT_FOUND,
+                Json(json!({
+                    "errors": ["api.errors.common.farm_not_found"],
+                    "error_key": "api.errors.common.farm_not_found"
+                })),
+            ),
+            Some(WizardCropsOutcome::Failure(msg)) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": [msg]})),
+            ),
+            None => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            ),
+        }
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
 }
 
@@ -411,11 +429,8 @@ impl PlanInitializerPort for SqlitePlanInitializer<'_> {
             self.logger,
         );
         if plan_type == "public" {
-            interactor = interactor.with_public_planning(
-                session_id,
-                planning_start_date,
-                planning_end_date,
-            );
+            interactor =
+                interactor.with_public_planning(session_id, planning_start_date, planning_end_date);
         } else {
             interactor = interactor.with_private_planning(
                 user_id.unwrap_or(0),
@@ -497,69 +512,72 @@ async fn wizard_create_plan(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<CreatePlanBody>,
-) -> impl IntoResponse {
-    let crop_ids: Vec<i64> = body
-        .crop_ids
-        .unwrap_or_default()
-        .into_iter()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let session_id = headers
-        .get("X-Public-Plan-Session")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .unwrap_or_else(new_session_id);
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let crop_ids: Vec<i64> = body
+            .crop_ids
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let session_id = headers
+            .get("X-Public-Plan-Session")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .unwrap_or_else(new_session_id);
 
-    let pool = state.sqlite.clone();
-    let public_gateway = PublicPlanSqliteGateway::new(pool.clone());
-    let crop_gateway = PublicPlanCropSqliteGateway::new(pool.clone());
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let plan_crop_gateway = CultivationPlanPlanCropSqliteGateway::new(pool.clone());
-    let field_gateway = CultivationPlanFieldMutationSqliteGateway::new(pool.clone());
-    let crop_read = CropSqliteGateway::new(pool);
-    let clock = SystemClock;
-    let logger = NoopLogger;
-    let plan_initializer = SqlitePlanInitializer {
-        plan_gateway: &plan_gateway,
-        plan_crop_gateway: &plan_crop_gateway,
-        field_gateway: &field_gateway,
-        crop_gateway: &crop_read,
-        clock: &clock,
-        logger: &logger,
-    };
-    let job_chain = OptimizationJobChainAdapter { state: &state };
+        let pool = state.sqlite.clone();
+        let public_gateway = PublicPlanSqliteGateway::new(pool.clone());
+        let crop_gateway = PublicPlanCropSqliteGateway::new(pool.clone());
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let plan_crop_gateway = CultivationPlanPlanCropSqliteGateway::new(pool.clone());
+        let field_gateway = CultivationPlanFieldMutationSqliteGateway::new(pool.clone());
+        let crop_read = CropSqliteGateway::new(pool);
+        let clock = SystemClock;
+        let logger = NoopLogger;
+        let plan_initializer = SqlitePlanInitializer {
+            plan_gateway: &plan_gateway,
+            plan_crop_gateway: &plan_crop_gateway,
+            field_gateway: &field_gateway,
+            crop_gateway: &crop_read,
+            clock: &clock,
+            logger: &logger,
+        };
+        let job_chain = OptimizationJobChainAdapter { state: &state };
 
-    let mut presenter = CreatePlanPresenter { body: None };
-    let mut interactor = PublicPlanCreateInteractor::new(
-        &mut presenter,
-        &public_gateway,
-        &crop_gateway,
-        &plan_initializer,
-        &logger,
-        &clock,
-        Some(&job_chain),
-    );
+        let mut presenter = CreatePlanPresenter { body: None };
+        let mut interactor = PublicPlanCreateInteractor::new(
+            &mut presenter,
+            &public_gateway,
+            &crop_gateway,
+            &plan_initializer,
+            &logger,
+            &clock,
+            Some(&job_chain),
+        );
 
-    let input = PublicPlanCreateInput::new(
-        body.farm_id,
-        body.farm_size_id,
-        crop_ids,
-        session_id,
-    );
-    interactor.call(input);
+        let input =
+            PublicPlanCreateInput::new(body.farm_id, body.farm_size_id, crop_ids, session_id);
+        interactor.call(input);
 
-    match presenter.body {
-        Some(CreatePlanOutcome::Success(plan_id)) => {
-            (StatusCode::OK, Json(json!({"plan_id": plan_id})))
+        match presenter.body {
+            Some(CreatePlanOutcome::Success(plan_id)) => {
+                (StatusCode::OK, Json(json!({"plan_id": plan_id})))
+            }
+            Some(CreatePlanOutcome::Failure { message, status }) => {
+                (status, Json(json!({"errors": [message]})))
+            }
+            None => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            ),
         }
-        Some(CreatePlanOutcome::Failure { message, status }) => {
-            (status, Json(json!({"errors": [message]})))
-        }
-        None => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        ),
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
 }
 
@@ -578,7 +596,9 @@ impl RetrieveCultivationPlanOutputPort for DataPresenter {
         &mut self,
         snapshot: agrr_domain::cultivation_plan::dtos::cultivation_plan_workbench::CultivationPlanWorkbenchSnapshot,
     ) {
-        self.body = Some(DataOutcome::Success(workbench_payload::to_json_body(snapshot)));
+        self.body = Some(DataOutcome::Success(workbench_payload::to_json_body(
+            snapshot,
+        )));
     }
 
     fn on_not_found(&mut self) {
@@ -613,76 +633,84 @@ async fn public_plan_task_schedule_preview(
     State(state): State<AppState>,
     Path(plan_id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool);
-    let mut presenter = TaskSchedulePreviewPresenter { body: None };
-    let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
-        &mut presenter,
-        plan_id,
-        &plan_gateway,
-        &private_read,
-    );
-    interactor.call().map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": [e.to_string()]})),
-        )
-    })?;
-    match presenter.body {
-        Some(TaskSchedulePreviewOutcome::Success(dto)) => Ok(Json(task_schedule_preview_to_json(dto))),
-        Some(TaskSchedulePreviewOutcome::NotFound) => Err((
-            StatusCode::NOT_FOUND,
-            Json(json!({"success": false, "errors": ["not found"]})),
-        )),
-        None => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": ["no response"]})),
-        )),
-    }
+    crate::blocking::run_blocking_http_result(move || {
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool);
+        let mut presenter = TaskSchedulePreviewPresenter { body: None };
+        let mut interactor = PublicPlanTaskSchedulePreviewInteractor::new(
+            &mut presenter,
+            plan_id,
+            &plan_gateway,
+            &private_read,
+        );
+        interactor.call().map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "errors": [e.to_string()]})),
+            )
+        })?;
+        match presenter.body {
+            Some(TaskSchedulePreviewOutcome::Success(dto)) => {
+                Ok(Json(task_schedule_preview_to_json(dto)))
+            }
+            Some(TaskSchedulePreviewOutcome::NotFound) => Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({"success": false, "errors": ["not found"]})),
+            )),
+            None => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "errors": ["no response"]})),
+            )),
+        }
+    })
+    .await
 }
 
 async fn public_plan_data(
     State(state): State<AppState>,
     Path(plan_id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let rest_read = CultivationPlanRestPlanReadDomainSqliteGateway::new(
-        CultivationPlanRestPlanReadSqliteGateway::new(pool.clone()),
-    );
-    let crop_rows = CropRowsAvailablePublicSqliteGateway::new(pool);
-    let logger = NoopLogger;
-    let mut presenter = DataPresenter { body: None };
-    let auth = CultivationPlanRestAuth::public();
-    let mut interactor = RetrieveCultivationPlanInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &rest_read,
-        &crop_rows,
-        &logger,
-    );
-    interactor.call_catch_all(&auth, plan_id).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": [e.to_string()]})),
-        )
-    })?;
-    match presenter.body {
-        Some(DataOutcome::Success(body)) => Ok(Json(body)),
-        Some(DataOutcome::NotFound) => Err((
-            StatusCode::NOT_FOUND,
-            Json(json!({"success": false, "errors": ["not found"]})),
-        )),
-        Some(DataOutcome::Unexpected(msg)) => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": [msg]})),
-        )),
-        None => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": ["no response"]})),
-        )),
-    }
+    crate::blocking::run_blocking_http_result(move || {
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let rest_read = CultivationPlanRestPlanReadDomainSqliteGateway::new(
+            CultivationPlanRestPlanReadSqliteGateway::new(pool.clone()),
+        );
+        let crop_rows = CropRowsAvailablePublicSqliteGateway::new(pool);
+        let logger = NoopLogger;
+        let mut presenter = DataPresenter { body: None };
+        let auth = CultivationPlanRestAuth::public();
+        let mut interactor = RetrieveCultivationPlanInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &rest_read,
+            &crop_rows,
+            &logger,
+        );
+        interactor.call_catch_all(&auth, plan_id).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "errors": [e.to_string()]})),
+            )
+        })?;
+        match presenter.body {
+            Some(DataOutcome::Success(body)) => Ok(Json(body)),
+            Some(DataOutcome::NotFound) => Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({"success": false, "errors": ["not found"]})),
+            )),
+            Some(DataOutcome::Unexpected(msg)) => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "errors": [msg]})),
+            )),
+            None => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "errors": ["no response"]})),
+            )),
+        }
+    })
+    .await
 }
 
 async fn entry_schedule_farms(
@@ -699,12 +727,9 @@ async fn public_adjust_plan(
     Path(plan_id): Path<i64>,
     Json(body): Json<AdjustBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    run_adjust_plan(
-        &state,
-        public_mutation_auth(&headers, &jar),
-        plan_id,
-        body,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        run_adjust_plan(&state, public_mutation_auth(&headers, &jar), plan_id, body)
+    })
     .await
 }
 
@@ -716,10 +741,8 @@ mod tests {
     // Locks docs/spec-defects/06 §2.4: omitted crop_ids become empty before wizard create (unwrap_or_default).
     #[test]
     fn create_plan_body_omitted_crop_ids_default_to_empty_vec() {
-        let body: CreatePlanBody = serde_json::from_str(
-            r#"{"farm_id":1,"farm_size_id":"small"}"#,
-        )
-        .expect("deserialize");
+        let body: CreatePlanBody =
+            serde_json::from_str(r#"{"farm_id":1,"farm_size_id":"small"}"#).expect("deserialize");
         assert!(body.crop_ids.unwrap_or_default().is_empty());
     }
 

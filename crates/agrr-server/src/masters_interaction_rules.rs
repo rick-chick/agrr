@@ -11,7 +11,8 @@ use agrr_domain::interaction_rule::dtos::{
 use agrr_domain::interaction_rule::entities::InteractionRuleEntity;
 use agrr_domain::interaction_rule::interactors::{
     InteractionRuleCreateInteractor, InteractionRuleDestroyInteractor,
-    InteractionRuleDetailInteractor, InteractionRuleListInteractor, InteractionRuleUpdateInteractor,
+    InteractionRuleDetailInteractor, InteractionRuleListInteractor,
+    InteractionRuleUpdateInteractor,
 };
 use agrr_domain::interaction_rule::ports::{
     DestroyFailure, DetailFailure, InteractionRuleCreateOutputPort,
@@ -92,18 +93,24 @@ async fn index(
     State(state): State<AppState>,
     auth: MastersUserId,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = InteractionRuleSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = ListPort(out.clone());
-    let mut interactor =
-        InteractionRuleListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = InteractionRuleSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = ListPort(out.clone());
+        let mut interactor =
+            InteractionRuleListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct DetailPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
@@ -130,22 +137,24 @@ async fn show(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = InteractionRuleSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = DetailPort(out.clone());
-    let mut interactor = InteractionRuleDetailInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = InteractionRuleSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = DetailPort(out.clone());
+        let mut interactor =
+            InteractionRuleDetailInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -188,35 +197,41 @@ async fn create(
     auth: MastersUserId,
     Json(payload): Json<RuleRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.interaction_rule;
-    let user_id = auth.0;
-    let input = InteractionRuleCreateInput::new(
-        body.rule_type.clone().unwrap_or_default(),
-        body.source_group.clone().unwrap_or_default(),
-        body.target_group.clone().unwrap_or_default(),
-        body.impact_ratio.unwrap_or(1.0),
-        body.is_directional,
-        body.description.clone(),
-        body.region.clone(),
-        body.is_reference,
-    );
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = InteractionRuleSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = CreatePort(out.clone());
-    let mut interactor = InteractionRuleCreateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.interaction_rule;
+        let user_id = auth.0;
+        let input = InteractionRuleCreateInput::new(
+            body.rule_type.clone().unwrap_or_default(),
+            body.source_group.clone().unwrap_or_default(),
+            body.target_group.clone().unwrap_or_default(),
+            body.impact_ratio.unwrap_or(1.0),
+            body.is_directional,
+            body.description.clone(),
+            body.region.clone(),
+            body.is_reference,
+        );
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = InteractionRuleSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = CreatePort(out.clone());
+        let mut interactor = InteractionRuleCreateInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct UpdatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
@@ -245,39 +260,47 @@ async fn update(
     Path(id): Path<i64>,
     Json(payload): Json<RuleRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.interaction_rule;
-    let user_id = auth.0;
-    let input = InteractionRuleUpdateInput {
-        id,
-        rule_type: body.rule_type.clone(),
-        source_group: body.source_group.clone(),
-        target_group: body.target_group.clone(),
-        impact_ratio: body.impact_ratio,
-        is_directional: body.is_directional,
-        description: body.description.clone(),
-        region: body.region.clone(),
-        is_reference: body.is_reference,
-    };
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = InteractionRuleSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = UpdatePort(out.clone());
-    let mut interactor = InteractionRuleUpdateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.interaction_rule;
+        let user_id = auth.0;
+        let input = InteractionRuleUpdateInput {
+            id,
+            rule_type: body.rule_type.clone(),
+            source_group: body.source_group.clone(),
+            target_group: body.target_group.clone(),
+            impact_ratio: body.impact_ratio,
+            is_directional: body.is_directional,
+            description: body.description.clone(),
+            region: body.region.clone(),
+            is_reference: body.is_reference,
+        };
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = InteractionRuleSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = UpdatePort(out.clone());
+        let mut interactor = InteractionRuleUpdateInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
-struct DestroyPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
+struct DestroyPort(
+    Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+);
 impl InteractionRuleDestroyOutputPort for DestroyPort {
     fn on_success(&mut self, output: InteractionRuleDestroyOutput) {
         *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(output.undo))));
@@ -302,24 +325,30 @@ async fn destroy(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = InteractionRuleSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut port = DestroyPort(out.clone());
-    let mut interactor = InteractionRuleDestroyInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = InteractionRuleSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut port = DestroyPort(out.clone());
+        let mut interactor = InteractionRuleDestroyInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[cfg(test)]

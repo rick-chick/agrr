@@ -174,9 +174,7 @@ pub struct AddCropAdjustOutputAdapter<'a> {
 
 impl AddCropAdjustResultCollector {
     pub fn output_adapter(&self) -> AddCropAdjustOutputAdapter<'_> {
-        AddCropAdjustOutputAdapter {
-            cell: &self.inner,
-        }
+        AddCropAdjustOutputAdapter { cell: &self.inner }
     }
 }
 
@@ -194,10 +192,8 @@ impl PlanAllocationAdjustOutputPort for AddCropAdjustOutputAdapter<'_> {
             | PlanAllocationAdjustFailure::KIND_CROP_MISSING_GROWTH_STAGES => 400,
             _ => 500,
         };
-        *self.cell.result.lock().unwrap() = Some(AddCropAdjustResult::failure(
-            failure.message,
-            Some(status),
-        ));
+        *self.cell.result.lock().unwrap() =
+            Some(AddCropAdjustResult::failure(failure.message, Some(status)));
     }
 }
 

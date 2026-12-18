@@ -139,7 +139,8 @@ mod tests {
             &self,
             scope: PredictedWeatherScope,
             scope_id: i64,
-        ) -> Result<Option<PredictedWeatherMetadata>, Box<dyn std::error::Error + Send + Sync>> {
+        ) -> Result<Option<PredictedWeatherMetadata>, Box<dyn std::error::Error + Send + Sync>>
+        {
             Ok(self
                 .rows
                 .lock()
@@ -275,8 +276,9 @@ mod tests {
             data_end_date: d(2026, 12, 31),
             generated_at: "2026-01-01T00:00:00Z".into(),
         };
-        let gateway: Arc<dyn PredictedWeatherMetadataGateway> =
-            Arc::new(FakeMetadataGateway::with_plan_metadata(42, metadata.clone()));
+        let gateway: Arc<dyn PredictedWeatherMetadataGateway> = Arc::new(
+            FakeMetadataGateway::with_plan_metadata(42, metadata.clone()),
+        );
         let dto = load_plan_weather(&pool, &gateway, 42).expect("plan weather");
         assert_eq!(dto.id, 42);
         assert_eq!(dto.prediction_target_end_date, Some(d(2026, 12, 31)));

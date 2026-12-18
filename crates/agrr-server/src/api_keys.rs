@@ -6,12 +6,7 @@ use crate::state::AppState;
 use agrr_adapters_sqlite::UserApiKeyRotationSqliteGateway;
 use agrr_domain::api_keys::interactors::UserApiKeyRotateInteractor;
 use agrr_domain::api_keys::ports::UserApiKeyRotateOutputPort;
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::post,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
 use axum_extra::extract::cookie::CookieJar;
 use std::sync::{Arc, Mutex};
 
@@ -39,7 +34,8 @@ impl UserApiKeyRotateOutputPort for RotatePresenter {
         } else {
             StatusCode::UNPROCESSABLE_ENTITY
         };
-        *self.body.lock().unwrap() = Some((status, Json(serde_json::json!({ "errors": [message]}))));
+        *self.body.lock().unwrap() =
+            Some((status, Json(serde_json::json!({ "errors": [message]}))));
     }
 }
 
@@ -47,17 +43,17 @@ async fn generate(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    rotate(state, jar, false).await
+    crate::blocking::run_blocking_http_result(move || rotate(state, jar, false)).await
 }
 
 async fn regenerate(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    rotate(state, jar, true).await
+    crate::blocking::run_blocking_http_result(move || rotate(state, jar, true)).await
 }
 
-async fn rotate(
+fn rotate(
     state: AppState,
     jar: CookieJar,
     regenerate: bool,
@@ -70,9 +66,7 @@ async fn rotate(
     })?;
     let gateway = UserApiKeyRotationSqliteGateway::new(state.sqlite.clone());
     let body = Arc::new(Mutex::new(None));
-    let presenter = RotatePresenter {
-        body: body.clone(),
-    };
+    let presenter = RotatePresenter { body: body.clone() };
     let mut interactor = UserApiKeyRotateInteractor::new(Box::new(presenter), gateway);
     interactor.call(user_id, regenerate);
     let mut guard = body.lock().unwrap();

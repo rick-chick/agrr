@@ -4,11 +4,7 @@
 
 use crate::api_error;
 use crate::state::AppState;
-use axum::{
-    http::StatusCode,
-    routing::get,
-    Json, Router,
-};
+use axum::{http::StatusCode, routing::get, Json, Router};
 use serde_json::Value;
 
 pub fn routes() -> Router<AppState> {

@@ -44,9 +44,7 @@ pub fn dev_environment_allowed() -> bool {
 /// Fail-fast when production is combined with mock-auth override (misconfiguration).
 pub fn validate_runtime_env_for_startup() {
     if is_production() && std::env::var("ENABLE_MOCK_AUTH").as_deref() == Ok("1") {
-        panic!(
-            "agrr-server: ENABLE_MOCK_AUTH=1 is forbidden when AGRR_ENV=production"
-        );
+        panic!("agrr-server: ENABLE_MOCK_AUTH=1 is forbidden when AGRR_ENV=production");
     }
 }
 

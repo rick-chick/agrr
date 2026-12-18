@@ -8,12 +8,7 @@ use agrr_domain::shared::dtos::Error;
 use agrr_domain::work_record::dtos::WorkHubFarmRow;
 use agrr_domain::work_record::interactors::WorkHubListInteractor;
 use agrr_domain::work_record::ports::WorkHubListOutputPort;
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::get,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use axum_extra::extract::cookie::CookieJar;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -61,30 +56,27 @@ async fn list_work_hub(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({ "errors": ["unauthorized"] })),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({ "errors": ["unauthorized"] }))))?;
 
-    let pool = state.sqlite.clone();
-    let gateway = WorkHubReadSqliteGateway::new(pool);
-    let logger = NoopLogger;
-    let mut presenter = ListPresenter { body: None };
-    let mut interactor = WorkHubListInteractor::new(&mut presenter, user_id, &gateway, &logger);
-    interactor
-        .call()
-        .map_err(|_| internal_error())?;
+        let pool = state.sqlite.clone();
+        let gateway = WorkHubReadSqliteGateway::new(pool);
+        let logger = NoopLogger;
+        let mut presenter = ListPresenter { body: None };
+        let mut interactor = WorkHubListInteractor::new(&mut presenter, user_id, &gateway, &logger);
+        interactor.call().map_err(|_| internal_error())?;
 
-    match presenter.body {
-        Some(Ok(rows)) => Ok(Json(json!(rows))),
-        Some(Err((message, status))) => Err((
-            StatusCode::from_u16(status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
-            Json(json!({ "errors": [message]})),
-        )),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(rows)) => Ok(Json(json!(rows))),
+            Some(Err((message, status))) => Err((
+                StatusCode::from_u16(status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
+                Json(json!({ "errors": [message]})),
+            )),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 fn internal_error() -> (StatusCode, Json<Value>) {

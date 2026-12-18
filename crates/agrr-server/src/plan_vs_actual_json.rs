@@ -2,9 +2,9 @@
 
 use agrr_domain::cultivation_plan::dtos::{
     BlueprintAmountAdjustmentProposalRead, BlueprintTimingAdjustmentProposalRead,
-    PlanVarianceActionItemRead,
-    PlanVsActualAmountGroupSummaryRead, PlanVsActualCategorySummaryRead, PlanVsActualItemRead,
-    PlanVsActualSummaryRead, StageGddCalibrationProposalRead,
+    PlanVarianceActionItemRead, PlanVsActualAmountGroupSummaryRead,
+    PlanVsActualCategorySummaryRead, PlanVsActualItemRead, PlanVsActualSummaryRead,
+    StageGddCalibrationProposalRead,
 };
 use agrr_domain::cultivation_plan::policies::plan_variance_threshold_policy::VarianceExceedanceKind;
 use serde_json::{json, Value};
@@ -49,9 +49,7 @@ pub fn summary_to_json_body(summary: PlanVsActualSummaryRead) -> Value {
     })
 }
 
-fn stage_gdd_calibration_proposal_payload(
-    proposal: &StageGddCalibrationProposalRead,
-) -> Value {
+fn stage_gdd_calibration_proposal_payload(proposal: &StageGddCalibrationProposalRead) -> Value {
     json!({
         "crop_id": proposal.crop_id,
         "crop_name": proposal.crop_name,
@@ -239,16 +237,36 @@ mod tests {
         assert_eq!(2, body["unrecorded_count"].as_i64().unwrap());
         assert_eq!(1, body["structured_unrecorded_count"].as_i64().unwrap());
         assert_eq!(3, body["amount_variance_count"].as_i64().unwrap());
-        assert_eq!(3.5, body["categories"][0]["average_delta_days"].as_f64().unwrap());
+        assert_eq!(
+            3.5,
+            body["categories"][0]["average_delta_days"]
+                .as_f64()
+                .unwrap()
+        );
         assert_eq!(
             -0.5,
             body["amount_group_summaries"][0]["average_amount_delta"]
                 .as_f64()
                 .unwrap()
         );
-        assert_eq!(7, body["top_variance_items"][0]["delta_days"].as_i64().unwrap());
-        assert_eq!(0.5, body["top_variance_items"][0]["amount_delta"].as_f64().unwrap());
-        assert_eq!(130.5, body["top_variance_items"][0]["gdd_at_actual"].as_f64().unwrap());
+        assert_eq!(
+            7,
+            body["top_variance_items"][0]["delta_days"]
+                .as_i64()
+                .unwrap()
+        );
+        assert_eq!(
+            0.5,
+            body["top_variance_items"][0]["amount_delta"]
+                .as_f64()
+                .unwrap()
+        );
+        assert_eq!(
+            130.5,
+            body["top_variance_items"][0]["gdd_at_actual"]
+                .as_f64()
+                .unwrap()
+        );
         assert_eq!(
             10.5,
             body["stage_gdd_calibration_proposals"][0]["average_gdd_delta"]
@@ -258,14 +276,35 @@ mod tests {
         assert_eq!(1, body["action_required_items"].as_array().unwrap().len());
         assert_eq!(
             "both",
-            body["action_required_items"][0]["exceedance_kind"].as_str().unwrap()
+            body["action_required_items"][0]["exceedance_kind"]
+                .as_str()
+                .unwrap()
         );
-        assert_eq!(1, body["blueprint_timing_adjustment_proposals"].as_array().unwrap().len());
-        assert_eq!(42, body["blueprint_timing_adjustment_proposals"][0]["crop_id"].as_i64().unwrap());
-        assert_eq!(1, body["blueprint_amount_adjustment_proposals"].as_array().unwrap().len());
+        assert_eq!(
+            1,
+            body["blueprint_timing_adjustment_proposals"]
+                .as_array()
+                .unwrap()
+                .len()
+        );
+        assert_eq!(
+            42,
+            body["blueprint_timing_adjustment_proposals"][0]["crop_id"]
+                .as_i64()
+                .unwrap()
+        );
+        assert_eq!(
+            1,
+            body["blueprint_amount_adjustment_proposals"]
+                .as_array()
+                .unwrap()
+                .len()
+        );
         assert_eq!(
             "fertilize",
-            body["blueprint_amount_adjustment_proposals"][0]["task_type"].as_str().unwrap()
+            body["blueprint_amount_adjustment_proposals"][0]["task_type"]
+                .as_str()
+                .unwrap()
         );
         assert_eq!(
             0.5,

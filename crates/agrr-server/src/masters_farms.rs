@@ -3,14 +3,13 @@
 use crate::adapters::PassthroughTranslator;
 use crate::adapters::SystemClock;
 use crate::farm_weather_fetch::StartFarmWeatherFetchAdapter;
-use crate::masters_json::{farm_field_to_json, farm_to_json, masters_destroy_undo_json};
 use crate::masters_auth::MastersUserId;
+use crate::masters_json::{farm_field_to_json, farm_to_json, masters_destroy_undo_json};
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
     FarmSqliteGateway, PersonalOrganizationSqliteGateway, UserLookupSqliteGateway,
     UserOrganizationScopeSqliteGateway,
 };
-use agrr_domain::shared::gateways::UserLookupGateway;
 use agrr_domain::farm::dtos::{FarmCreateInput, FarmListInput, FarmUpdateInput};
 use agrr_domain::farm::entities::FarmEntity;
 use agrr_domain::farm::interactors::{
@@ -22,6 +21,7 @@ use agrr_domain::farm::ports::{
     FarmDetailOutputPort, FarmListOutputPort, FarmListSuccess, FarmUpdateOutputPort, ListFailure,
     UpdateFailure,
 };
+use agrr_domain::shared::gateways::UserLookupGateway;
 use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
 use agrr_domain::shared::ports::ClockPort;
 use agrr_domain::weather_data::gateways::StartFarmWeatherDataFetchPort;
@@ -69,24 +69,30 @@ async fn list_farms(
     State(state): State<AppState>,
     auth: MastersUserId,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let user = user_lookup.find(user_id);
-    let mut presenter = ListPresenter { body: None };
-    let mut interactor =
-        FarmListInteractor::new(&mut presenter, user_id, &gateway, &scope_gateway);
-    interactor
-        .call(Some(FarmListInput::new(user.admin)))
-        .map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let user = user_lookup.find(user_id);
+        let mut presenter = ListPresenter { body: None };
+        let mut interactor =
+            FarmListInteractor::new(&mut presenter, user_id, &gateway, &scope_gateway);
+        interactor
+            .call(Some(FarmListInput::new(user.admin)))
+            .map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(farms)) => Ok(Json(json!(farms.iter().map(farm_to_json).collect::<Vec<_>>()))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(farms)) => Ok(Json(json!(farms
+                .iter()
+                .map(farm_to_json)
+                .collect::<Vec<_>>()))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn show_farm(
@@ -94,35 +100,42 @@ async fn show_farm(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let mut presenter = DetailPresenter { body: None };
-    let mut interactor = FarmDetailInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call(id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let mut presenter = DetailPresenter { body: None };
+        let mut interactor = FarmDetailInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call(id).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(detail)) => {
-            let mut farm_json = farm_to_json(&detail.farm);
-            if let Some(obj) = farm_json.as_object_mut() {
-                obj.insert(
-                    "fields".into(),
-                    json!(detail.fields.iter().map(farm_field_to_json).collect::<Vec<_>>()),
-                );
+        match presenter.body {
+            Some(Ok(detail)) => {
+                let mut farm_json = farm_to_json(&detail.farm);
+                if let Some(obj) = farm_json.as_object_mut() {
+                    obj.insert(
+                        "fields".into(),
+                        json!(detail
+                            .fields
+                            .iter()
+                            .map(farm_field_to_json)
+                            .collect::<Vec<_>>()),
+                    );
+                }
+                Ok(Json(farm_json))
             }
-            Ok(Json(farm_json))
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
         }
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+    })
+    .await
 }
 
 async fn create_farm(
@@ -130,51 +143,54 @@ async fn create_farm(
     auth: MastersUserId,
     Json(payload): Json<FarmBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let attrs = &payload.farm;
-    if attrs.name.as_deref().unwrap_or("").is_empty()
-        || attrs.region.as_deref().unwrap_or("").is_empty()
-        || attrs.latitude.is_none()
-        || attrs.longitude.is_none()
-    {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": [FARM_REQUIRED_FIELDS_MSG]})),
-        ));
-    }
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let personal_org_gateway = PersonalOrganizationSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let weather_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
-    let clock = SystemClock;
-    let mut presenter = CreatePresenter { body: None };
-    let mut interactor = FarmCreateInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-        &weather_fetch,
-        &clock,
-        &scope_gateway,
-        &personal_org_gateway,
-    );
-    let input = FarmCreateInput::new(
-        attrs.name.clone().unwrap(),
-        attrs.region.clone(),
-        attrs.latitude,
-        attrs.longitude,
-    );
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let attrs = &payload.farm;
+        if attrs.name.as_deref().unwrap_or("").is_empty()
+            || attrs.region.as_deref().unwrap_or("").is_empty()
+            || attrs.latitude.is_none()
+            || attrs.longitude.is_none()
+        {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": [FARM_REQUIRED_FIELDS_MSG]})),
+            ));
+        }
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let personal_org_gateway = PersonalOrganizationSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let weather_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
+        let clock = SystemClock;
+        let mut presenter = CreatePresenter { body: None };
+        let mut interactor = FarmCreateInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+            &weather_fetch,
+            &clock,
+            &scope_gateway,
+            &personal_org_gateway,
+        );
+        let input = FarmCreateInput::new(
+            attrs.name.clone().unwrap(),
+            attrs.region.clone(),
+            attrs.latitude,
+            attrs.longitude,
+        );
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(farm_to_json(&entity)))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(farm_to_json(&entity)))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn update_farm(
@@ -183,39 +199,42 @@ async fn update_farm(
     Path(id): Path<i64>,
     Json(payload): Json<FarmBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let weather_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
-    let clock = SystemClock;
-    let mut presenter = UpdatePresenter { body: None };
-    let mut interactor = FarmUpdateInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-        &weather_fetch,
-        &clock,
-        &scope_gateway,
-    );
-    let input = FarmUpdateInput {
-        farm_id: id,
-        name: payload.farm.name.clone(),
-        region: payload.farm.region.clone(),
-        latitude: payload.farm.latitude,
-        longitude: payload.farm.longitude,
-    };
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let weather_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
+        let clock = SystemClock;
+        let mut presenter = UpdatePresenter { body: None };
+        let mut interactor = FarmUpdateInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+            &weather_fetch,
+            &clock,
+            &scope_gateway,
+        );
+        let input = FarmUpdateInput {
+            farm_id: id,
+            name: payload.farm.name.clone(),
+            region: payload.farm.region.clone(),
+            latitude: payload.farm.latitude,
+            longitude: payload.farm.longitude,
+        };
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(farm_to_json(&entity))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(farm_to_json(&entity))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn fetch_farm_weather_data(
@@ -223,61 +242,64 @@ async fn fetch_farm_weather_data(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let mut presenter = DetailPresenter { body: None };
-    let mut interactor = FarmDetailInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call(id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let mut presenter = DetailPresenter { body: None };
+        let mut interactor = FarmDetailInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call(id).map_err(internal)?;
 
-    match presenter.body {
-        Some(Err((status, body))) => Err((status, Json(body))),
-        Some(Ok(_)) => {
-            let weather_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
-            let clock = SystemClock;
-            weather_fetch.call(id, clock.today());
+        match presenter.body {
+            Some(Err((status, body))) => Err((status, Json(body))),
+            Some(Ok(_)) => {
+                let weather_fetch = StartFarmWeatherFetchAdapter::new(state.clone());
+                let clock = SystemClock;
+                weather_fetch.call(id, clock.today());
 
-            let gateway = FarmSqliteGateway::new(state.sqlite.clone());
-            let user_lookup = UserLookupSqliteGateway::new(state.sqlite.clone());
-            let scope_gateway = UserOrganizationScopeSqliteGateway::new(state.sqlite.clone());
-            let mut presenter = DetailPresenter { body: None };
-            let mut interactor = FarmDetailInteractor::new(
-                &mut presenter,
-                user_id,
-                &gateway,
-                &user_lookup,
-                &scope_gateway,
-            );
-            interactor.call(id).map_err(internal)?;
-            match presenter.body {
-                Some(Ok(detail)) => {
-                    let mut farm_json = farm_to_json(&detail.farm);
-                    if let Some(obj) = farm_json.as_object_mut() {
-                        obj.insert(
-                            "fields".into(),
-                            json!(detail
-                                .fields
-                                .iter()
-                                .map(farm_field_to_json)
-                                .collect::<Vec<_>>()),
-                        );
+                let gateway = FarmSqliteGateway::new(state.sqlite.clone());
+                let user_lookup = UserLookupSqliteGateway::new(state.sqlite.clone());
+                let scope_gateway = UserOrganizationScopeSqliteGateway::new(state.sqlite.clone());
+                let mut presenter = DetailPresenter { body: None };
+                let mut interactor = FarmDetailInteractor::new(
+                    &mut presenter,
+                    user_id,
+                    &gateway,
+                    &user_lookup,
+                    &scope_gateway,
+                );
+                interactor.call(id).map_err(internal)?;
+                match presenter.body {
+                    Some(Ok(detail)) => {
+                        let mut farm_json = farm_to_json(&detail.farm);
+                        if let Some(obj) = farm_json.as_object_mut() {
+                            obj.insert(
+                                "fields".into(),
+                                json!(detail
+                                    .fields
+                                    .iter()
+                                    .map(farm_field_to_json)
+                                    .collect::<Vec<_>>()),
+                            );
+                        }
+                        Ok(Json(farm_json))
                     }
-                    Ok(Json(farm_json))
+                    Some(Err((status, body))) => Err((status, Json(body))),
+                    None => Err(internal_error()),
                 }
-                Some(Err((status, body))) => Err((status, Json(body))),
-                None => Err(internal_error()),
             }
+            None => Err(internal_error()),
         }
-        None => Err(internal_error()),
-    }
+    })
+    .await
 }
 
 async fn destroy_farm(
@@ -286,31 +308,34 @@ async fn destroy_farm(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = auth_user(auth);
-    let pool = state.sqlite.clone();
-    let gateway = FarmSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let translator = state.locale_translator(&headers);
-    let mut presenter = DestroyPresenter { body: None };
-    let mut interactor = FarmDestroyInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call(id).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth_user(auth);
+        let pool = state.sqlite.clone();
+        let gateway = FarmSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let translator = state.locale_translator(&headers);
+        let mut presenter = DestroyPresenter { body: None };
+        let mut interactor = FarmDestroyInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call(id).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(output)) => Ok(Json(masters_destroy_undo_json(
-            &output.undo,
-            &format!("flash.farms.deleted:{}", output.farm_name),
-        ))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(output)) => Ok(Json(masters_destroy_undo_json(
+                &output.undo,
+                &format!("flash.farms.deleted:{}", output.farm_name),
+            ))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 struct ListPresenter {
@@ -404,7 +429,10 @@ fn list_failure(error: ListFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["farms.flash.no_permission"]}),
         ),
-        ListFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        ListFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
     }
 }
 
@@ -414,10 +442,7 @@ fn detail_failure(error: DetailFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["farms.flash.no_permission"]}),
         ),
-        DetailFailure::Error(e) => (
-            StatusCode::NOT_FOUND,
-            json!({"errors": [e.message]}),
-        ),
+        DetailFailure::Error(e) => (StatusCode::NOT_FOUND, json!({"errors": [e.message]})),
     }
 }
 
@@ -435,7 +460,10 @@ fn update_failure(error: UpdateFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["farms.flash.no_permission"]}),
         ),
-        UpdateFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        UpdateFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
     }
 }
 
@@ -445,7 +473,10 @@ fn destroy_failure(error: DestroyFailure) -> (StatusCode, Value) {
             StatusCode::FORBIDDEN,
             json!({"errors": ["farms.flash.no_permission"]}),
         ),
-        DestroyFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        DestroyFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
     }
 }
 
