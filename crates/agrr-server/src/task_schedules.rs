@@ -14,11 +14,12 @@ use agrr_adapters_sqlite::{
     UserOrganizationScopeSqliteGateway,
 };
 use agrr_domain::agricultural_task::constants::task_schedule_sync_states;
-use agrr_domain::cultivation_plan::dtos::TaskScheduleTimeline;
 use agrr_domain::cultivation_plan::dtos::RegenerateTaskScheduleInput;
+use agrr_domain::cultivation_plan::dtos::TaskScheduleTimeline;
 use agrr_domain::cultivation_plan::interactors::{
     RegenerateTaskScheduleInteractor, TaskScheduleItemCreateInteractor,
-    TaskScheduleItemSkipInteractor, TaskScheduleItemUpdateInteractor, TaskScheduleTimelineInteractor,
+    TaskScheduleItemSkipInteractor, TaskScheduleItemUpdateInteractor,
+    TaskScheduleTimelineInteractor,
 };
 use agrr_domain::cultivation_plan::ports::{
     RegenerateTaskScheduleOutputPort, TaskScheduleItemMutationOutputPort,
@@ -40,10 +41,7 @@ use std::collections::BTreeMap;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/v1/plans/{id}/task_schedule",
-            get(show_task_schedule),
-        )
+        .route("/api/v1/plans/{id}/task_schedule", get(show_task_schedule))
         .route(
             "/api/v1/plans/{plan_id}/task_schedule/items/{item_id}/skip",
             patch(skip_task_schedule_item),
@@ -152,67 +150,66 @@ async fn show_task_schedule(
     Path(plan_id): Path<i64>,
     Query(params): Query<TimelineParams>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
-    let clock = SystemClock;
-    let mut presenter = TimelinePresenter { body: None };
+        let pool = state.sqlite.clone();
+        let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
+        let clock = SystemClock;
+        let mut presenter = TimelinePresenter { body: None };
 
-    let mut interactor = TaskScheduleTimelineInteractor::new(
-        &mut presenter,
-        user_id,
-        plan_id,
-        &private_read,
-        &plan_gateway,
-        &translator,
-        &logger,
-        &user_lookup,
-        &clock,
-        &scope_gateway,
-    );
-    if let Err(err) = interactor.call() {
-        if err.downcast_ref::<RecordNotFoundError>().is_some() {
+        let mut interactor = TaskScheduleTimelineInteractor::new(
+            &mut presenter,
+            user_id,
+            plan_id,
+            &private_read,
+            &plan_gateway,
+            &translator,
+            &logger,
+            &user_lookup,
+            &clock,
+            &scope_gateway,
+        );
+        if let Err(err) = interactor.call() {
+            if err.downcast_ref::<RecordNotFoundError>().is_some() {
+                return Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(json!({"errors": ["plans.errors.not_found"]})),
+                ));
+            }
             return Err((
-                axum::http::StatusCode::NOT_FOUND,
-                Json(json!({"errors": ["plans.errors.not_found"]})),
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
             ));
         }
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["internal"]})),
-        ));
-    }
 
-    match presenter.body {
-        Some(TimelineOutcome::Success(timeline)) => {
-            let query = TaskScheduleQuery {
-                week_start: params.week_start,
-                field_cultivation_id: params.field_cultivation_id,
-                category: params.category,
-                scope: params.scope,
-            };
-            Ok(Json(to_json_body(timeline, query)))
+        match presenter.body {
+            Some(TimelineOutcome::Success(timeline)) => {
+                let query = TaskScheduleQuery {
+                    week_start: params.week_start,
+                    field_cultivation_id: params.field_cultivation_id,
+                    category: params.category,
+                    scope: params.scope,
+                };
+                Ok(Json(to_json_body(timeline, query)))
+            }
+            Some(TimelineOutcome::NotFound) => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                Json(json!({"errors": ["plans.errors.not_found"]})),
+            )),
+            None => Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            )),
         }
-        Some(TimelineOutcome::NotFound) => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(json!({"errors": ["plans.errors.not_found"]})),
-        )),
-        None => Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        )),
-    }
+    })
+    .await
 }
 
 struct MutationPresenter {
@@ -234,11 +231,7 @@ impl TaskScheduleItemMutationOutputPort for MutationPresenter {
         self.body = Some(MutationOutcome::Success(item_payload));
     }
 
-    fn on_record_invalid(
-        &mut self,
-        errors: BTreeMap<String, Vec<String>>,
-        _: &str,
-    ) {
+    fn on_record_invalid(&mut self, errors: BTreeMap<String, Vec<String>>, _: &str) {
         self.body = Some(MutationOutcome::RecordInvalid(errors));
     }
 
@@ -252,7 +245,10 @@ async fn skip_task_schedule_item(
     jar: CookieJar,
     Path((plan_id, item_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    run_skip_mutation(&state, &jar, plan_id, item_id, true).await
+    crate::blocking::run_blocking_http_result(move || {
+        run_skip_mutation(&state, &jar, plan_id, item_id, true)
+    })
+    .await
 }
 
 async fn unskip_task_schedule_item(
@@ -260,7 +256,10 @@ async fn unskip_task_schedule_item(
     jar: CookieJar,
     Path((plan_id, item_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    run_skip_mutation(&state, &jar, plan_id, item_id, false).await
+    crate::blocking::run_blocking_http_result(move || {
+        run_skip_mutation(&state, &jar, plan_id, item_id, false)
+    })
+    .await
 }
 
 async fn create_task_schedule_item(
@@ -269,7 +268,10 @@ async fn create_task_schedule_item(
     Path(plan_id): Path<i64>,
     Json(body): Json<TaskScheduleItemBody>,
 ) -> Result<(StatusCode, Json<Value>), (axum::http::StatusCode, Json<Value>)> {
-    run_item_mutation(&state, &jar, plan_id, None, body, StatusCode::CREATED).await
+    crate::blocking::run_blocking_http_result(move || {
+        run_item_mutation(&state, &jar, plan_id, None, body, StatusCode::CREATED)
+    })
+    .await
 }
 
 async fn update_task_schedule_item(
@@ -278,10 +280,13 @@ async fn update_task_schedule_item(
     Path((plan_id, item_id)): Path<(i64, i64)>,
     Json(body): Json<TaskScheduleItemBody>,
 ) -> Result<(StatusCode, Json<Value>), (axum::http::StatusCode, Json<Value>)> {
-    run_item_mutation(&state, &jar, plan_id, Some(item_id), body, StatusCode::OK).await
+    crate::blocking::run_blocking_http_result(move || {
+        run_item_mutation(&state, &jar, plan_id, Some(item_id), body, StatusCode::OK)
+    })
+    .await
 }
 
-async fn run_item_mutation(
+fn run_item_mutation(
     state: &AppState,
     jar: &CookieJar,
     plan_id: i64,
@@ -289,12 +294,8 @@ async fn run_item_mutation(
     body: TaskScheduleItemBody,
     success_status: StatusCode,
 ) -> Result<(StatusCode, Json<Value>), (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(state, jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    let user_id = user_id_from_session(state, jar)
+        .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
     let pool = state.sqlite.clone();
     let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
@@ -339,19 +340,15 @@ async fn run_item_mutation(
     map_mutation_response(presenter.body, success_status)
 }
 
-async fn run_skip_mutation(
+fn run_skip_mutation(
     state: &AppState,
     jar: &CookieJar,
     plan_id: i64,
     item_id: i64,
     skipping: bool,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(state, jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    let user_id = user_id_from_session(state, jar)
+        .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
     let pool = state.sqlite.clone();
     let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
@@ -415,36 +412,35 @@ async fn regenerate_task_schedule(
     jar: CookieJar,
     Path(plan_id): Path<i64>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let enqueue = TaskScheduleRegenEnqueueAdapter {
-        state: state.clone(),
-    };
-    let mut presenter = RegeneratePresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let enqueue = TaskScheduleRegenEnqueueAdapter {
+            state: state.clone(),
+        };
+        let mut presenter = RegeneratePresenter { body: None };
 
-    let mut interactor = RegenerateTaskScheduleInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &enqueue,
-        &scope_gateway,
-    );
+        let mut interactor = RegenerateTaskScheduleInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &enqueue,
+            &scope_gateway,
+        );
 
-    if let Err(_) = interactor.call(RegenerateTaskScheduleInput { user_id, plan_id }) {
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["internal"]})),
-        ));
-    }
+        if let Err(_) = interactor.call(RegenerateTaskScheduleInput { user_id, plan_id }) {
+            return Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            ));
+        }
 
-    map_regenerate_task_schedule_response(presenter.body)
+        map_regenerate_task_schedule_response(presenter.body)
+    })
+    .await
 }
 
 fn map_regenerate_task_schedule_response(
@@ -472,7 +468,10 @@ impl TaskScheduleRegenEnqueuePort for TaskScheduleRegenEnqueueAdapter {
         &self,
         plan_id: i64,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        crate::task_schedule_generation::enqueue_task_schedule_regen_immediate(&self.state, plan_id);
+        crate::task_schedule_generation::enqueue_task_schedule_regen_immediate(
+            &self.state,
+            plan_id,
+        );
         Ok(())
     }
 }
@@ -550,11 +549,9 @@ mod tests {
     fn map_mutation_response_maps_record_invalid_to_field_errors_object() {
         let mut errors = BTreeMap::new();
         errors.insert("name".into(), vec!["blank".into()]);
-        let err = map_mutation_response(
-            Some(MutationOutcome::RecordInvalid(errors)),
-            StatusCode::OK,
-        )
-        .expect_err("validation failure must not return success JSON");
+        let err =
+            map_mutation_response(Some(MutationOutcome::RecordInvalid(errors)), StatusCode::OK)
+                .expect_err("validation failure must not return success JSON");
         assert_eq!(err.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(err.1 .0["errors"]["name"][0], "blank");
     }
@@ -591,8 +588,9 @@ mod tests {
             "success": true,
             "task_schedule_sync_state": task_schedule_sync_states::GENERATING,
         });
-        let Json(out) = map_regenerate_task_schedule_response(Some(RegenerateOutcome::Success(body)))
-            .expect("regenerate success must return JSON");
+        let Json(out) =
+            map_regenerate_task_schedule_response(Some(RegenerateOutcome::Success(body)))
+                .expect("regenerate success must return JSON");
         assert_eq!(out["success"], true);
         assert_eq!(
             out["task_schedule_sync_state"],

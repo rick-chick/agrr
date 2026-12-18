@@ -4,10 +4,7 @@ use crate::adapters::{NoopLogger, StderrLogger, SystemClock};
 use crate::adjust_weather_prediction::resolve_weather_for_entry_schedule;
 use crate::cultivation_plan_weather_load::load_weather_location_by_id;
 use crate::state::AppState;
-use axum::http::HeaderMap;
-use agrr_adapters_agrr::{
-    use_agrr_daemon_enabled, EntryScheduleOptimizationAgrrDaemonGateway,
-};
+use agrr_adapters_agrr::{use_agrr_daemon_enabled, EntryScheduleOptimizationAgrrDaemonGateway};
 use agrr_adapters_sqlite::{CropSqliteGateway, FarmSqliteGateway};
 use agrr_domain::crop::dtos::CropFindReferenceForEntryScheduleInput;
 use agrr_domain::crop::entities::{CropCultivationMethod, CropEntity};
@@ -17,14 +14,9 @@ use agrr_domain::crop::interactors::crop_find_reference_for_entry_schedule_inter
 };
 use agrr_domain::crop::policies::crop_reference_record_policy;
 use agrr_domain::cultivation_plan::gateways::EntryScheduleCropGateway as CultivationEntryScheduleCropGateway;
-use agrr_domain::public_plan::ports::EntryScheduleCropGateway;
 use agrr_domain::cultivation_plan::interactors::entry_schedule::CropStageSnapshot;
 use agrr_domain::cultivation_plan::interactors::{
     EntryScheduleOptimizeCrop, EntryScheduleOptimizeInteractor,
-};
-use agrr_domain::public_plan::interactors::{
-    EntryScheduleOptimizationRunnerPort, EntryScheduleShowCrop, EntryScheduleShowFarm,
-    EntryScheduleWeatherLoaderPort,
 };
 use agrr_domain::farm::entities::FarmEntity;
 use agrr_domain::farm::gateways::FarmGateway;
@@ -33,15 +25,21 @@ use agrr_domain::public_plan::exceptions::{
     PredictionPayloadMissingError, WeatherLocationMissingError, WeatherPredictionFailedError,
 };
 use agrr_domain::public_plan::interactors::EntryScheduleShowInteractor;
+use agrr_domain::public_plan::interactors::{
+    EntryScheduleOptimizationRunnerPort, EntryScheduleShowCrop, EntryScheduleShowFarm,
+    EntryScheduleWeatherLoaderPort,
+};
 use agrr_domain::public_plan::mappers::entry_schedule_crop_mapper::{
     self, CropStageRow, EntryScheduleWindowResult,
 };
+use agrr_domain::public_plan::ports::EntryScheduleCropGateway;
 use agrr_domain::public_plan::ports::EntryScheduleShowOutputPort;
 use agrr_domain::shared::dtos::Error;
 use agrr_domain::shared::ports::{
     ClockPort, CropAgrrRequirementBuilderPort, CropAgrrRequirementSource,
 };
 use agrr_domain::weather_data::WeatherPredictionError;
+use axum::http::HeaderMap;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -187,7 +185,10 @@ fn entry_schedule_crops_weather_error(
             json!({"errors": ["weather_location_required"]}),
         );
     }
-    if err.downcast_ref::<PredictionPayloadMissingError>().is_some() {
+    if err
+        .downcast_ref::<PredictionPayloadMissingError>()
+        .is_some()
+    {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"errors": ["prediction_payload_missing"]}),
@@ -207,9 +208,7 @@ fn map_weather_prediction_error(
     err: WeatherPredictionError,
 ) -> Box<dyn std::error::Error + Send + Sync> {
     match err {
-        WeatherPredictionError::WeatherLocationRequired => {
-            Box::new(WeatherLocationMissingError)
-        }
+        WeatherPredictionError::WeatherLocationRequired => Box::new(WeatherLocationMissingError),
         WeatherPredictionError::InsufficientPredictionData(msg)
         | WeatherPredictionError::WeatherDataNotFound(msg)
         | WeatherPredictionError::WeatherDataStorageFailed(msg) => {
@@ -230,11 +229,13 @@ impl EntryScheduleWeatherLoaderPort for EntryScheduleWeatherLoader<'_> {
         prediction_end_date_raw: Option<&str>,
         reference_date: Date,
     ) -> Result<BTreeMap<String, Value>, Box<dyn std::error::Error + Send + Sync>> {
-        let weather_location_id = farm
-            .weather_location_id()
-            .ok_or_else(|| Box::new(WeatherLocationMissingError) as Box<dyn std::error::Error + Send + Sync>)?;
+        let weather_location_id = farm.weather_location_id().ok_or_else(|| {
+            Box::new(WeatherLocationMissingError) as Box<dyn std::error::Error + Send + Sync>
+        })?;
         let weather_location = load_weather_location_by_id(&self.state.sqlite, weather_location_id)
-            .map_err(|_| Box::new(WeatherLocationMissingError) as Box<dyn std::error::Error + Send + Sync>)?;
+            .map_err(|_| {
+                Box::new(WeatherLocationMissingError) as Box<dyn std::error::Error + Send + Sync>
+            })?;
 
         let weather_value = resolve_weather_for_entry_schedule(
             self.state,
@@ -289,10 +290,7 @@ impl EntryScheduleOptimizationRunnerPort for OptimizeRunner {
                     eligible: false,
                     sowing_windows: vec![],
                     transplant_windows: vec![],
-                    reason_parts: BTreeMap::from([(
-                        "error".into(),
-                        json!("crop_load_failed"),
-                    )]),
+                    reason_parts: BTreeMap::from([("error".into(), json!("crop_load_failed"))]),
                     sowing_stage_id: None,
                     transplant_stage_id: None,
                     weather_end_date: None,
@@ -416,7 +414,7 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-async fn load_farm(state: &AppState, farm_id: i64) -> Result<FarmEntity, (StatusCode, Json<Value>)> {
+fn load_farm(state: &AppState, farm_id: i64) -> Result<FarmEntity, (StatusCode, Json<Value>)> {
     FarmSqliteGateway::new(state.sqlite.clone())
         .find_by_id(farm_id)
         .map_err(|_| {
@@ -445,64 +443,71 @@ async fn entry_schedule_crop_show(
     headers: HeaderMap,
     Path(crop_id): Path<i64>,
     Query(query): Query<EntryScheduleShowQuery>,
-) -> impl IntoResponse {
-    let translator = state.locale_translator(&headers);
-    let farm = match load_farm(&state, query.farm_id).await {
-        Ok(f) => f,
-        Err(e) => return e.into_response(),
-    };
-    let pool = state.sqlite.clone();
-    let crop_gateway = CropSqliteGateway::new(pool.clone());
-    let region = farm.region.clone().unwrap_or_else(|| "jp".into());
-    let mut resolve = CropResolveOut {
-        crop: None,
-        failed: false,
-    };
-    CropFindReferenceForEntryScheduleInteractor::new(&mut resolve, &crop_gateway, &NoopLogger)
-        .call(CropFindReferenceForEntryScheduleInput {
-            region: Some(region.clone()),
-            crop_id,
-        })
-        .ok();
-    let Some(crop) = resolve.crop else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({"errors": ["crop not found"]})),
-        )
-            .into_response();
-    };
-    let agrr_enabled = use_agrr_daemon_enabled();
-    let runner = OptimizeRunner {
-        pool: pool.clone(),
-        optimization: EntryScheduleOptimizationAgrrDaemonGateway::from_env(),
-        agrr_enabled,
-    };
-    let crop_gw = SqliteShowCropGateway {
-        crop_gateway: CropSqliteGateway::new(state.sqlite.clone()),
-    };
-    let mut presenter = ShowPresenter { out: None };
-    let weather_loader = EntryScheduleWeatherLoader { state: &state };
-    let mut interactor = EntryScheduleShowInteractor::new(
-        &mut presenter,
-        &crop_gw,
-        &weather_loader,
-        &runner,
-        &translator,
-        &SystemClock,
-    );
-    interactor.call(
-        &FarmWrap(farm),
-        &CropWrap(crop),
-        ClockPort::today(&SystemClock),
-        query.prediction_end_date.as_deref(),
-    );
-    match presenter.out {
-        Some(ShowOut { status, body }) => (status, Json(body)).into_response(),
-        None => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        )
-            .into_response(),
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let translator = state.locale_translator(&headers);
+        let farm = match load_farm(&state, query.farm_id) {
+            Ok(f) => f,
+            Err(e) => return e.into_response(),
+        };
+        let pool = state.sqlite.clone();
+        let crop_gateway = CropSqliteGateway::new(pool.clone());
+        let region = farm.region.clone().unwrap_or_else(|| "jp".into());
+        let mut resolve = CropResolveOut {
+            crop: None,
+            failed: false,
+        };
+        CropFindReferenceForEntryScheduleInteractor::new(&mut resolve, &crop_gateway, &NoopLogger)
+            .call(CropFindReferenceForEntryScheduleInput {
+                region: Some(region.clone()),
+                crop_id,
+            })
+            .ok();
+        let Some(crop) = resolve.crop else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"errors": ["crop not found"]})),
+            )
+                .into_response();
+        };
+        let agrr_enabled = use_agrr_daemon_enabled();
+        let runner = OptimizeRunner {
+            pool: pool.clone(),
+            optimization: EntryScheduleOptimizationAgrrDaemonGateway::from_env(),
+            agrr_enabled,
+        };
+        let crop_gw = SqliteShowCropGateway {
+            crop_gateway: CropSqliteGateway::new(state.sqlite.clone()),
+        };
+        let mut presenter = ShowPresenter { out: None };
+        let weather_loader = EntryScheduleWeatherLoader { state: &state };
+        let mut interactor = EntryScheduleShowInteractor::new(
+            &mut presenter,
+            &crop_gw,
+            &weather_loader,
+            &runner,
+            &translator,
+            &SystemClock,
+        );
+        interactor.call(
+            &FarmWrap(farm),
+            &CropWrap(crop),
+            ClockPort::today(&SystemClock),
+            query.prediction_end_date.as_deref(),
+        );
+        match presenter.out {
+            Some(ShowOut { status, body }) => (status, Json(body)).into_response(),
+            None => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            )
+                .into_response(),
+        }
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
 }
 
@@ -541,90 +546,97 @@ async fn entry_schedule_crops(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<EntryScheduleCropsQuery>,
-) -> impl IntoResponse {
-    let farm = match load_farm(&state, query.farm_id).await {
-        Ok(f) => f,
-        Err(e) => return e.into_response(),
-    };
-    let pool = state.sqlite.clone();
-    let crop_gateway = CropSqliteGateway::new(pool.clone());
-    let region = farm.region.clone().unwrap_or_else(|| "jp".into());
-    let reference_crops = crop_gateway
-        .list_by_is_reference(true, Some(&region))
-        .unwrap_or_default();
-    let agrr_enabled = use_agrr_daemon_enabled();
-    let runner = OptimizeRunner {
-        pool: pool.clone(),
-        optimization: EntryScheduleOptimizationAgrrDaemonGateway::from_env(),
-        agrr_enabled,
-    };
-    let weather_loader = EntryScheduleWeatherLoader { state: &state };
-    let weather = match weather_loader.load_prediction_payload(
-        &FarmWrap(farm.clone()),
-        query.prediction_end_date.as_deref(),
-        SystemClock.today(),
-    ) {
-        Ok(w) => w,
-        Err(err) => {
-            let (status, body) = entry_schedule_crops_weather_error(err);
-            return (status, Json(body)).into_response();
-        }
-    };
-    let translator = state.locale_translator(&headers);
-    let mut items = Vec::new();
-    for crop in reference_crops {
-        if !crop_reference_record_policy::visible_for_entry_schedule(
-            &crop,
-            Some(region.as_str()),
-            crop.region.as_deref(),
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        let farm = match load_farm(&state, query.farm_id) {
+            Ok(f) => f,
+            Err(e) => return e.into_response(),
+        };
+        let pool = state.sqlite.clone();
+        let crop_gateway = CropSqliteGateway::new(pool.clone());
+        let region = farm.region.clone().unwrap_or_else(|| "jp".into());
+        let reference_crops = crop_gateway
+            .list_by_is_reference(true, Some(&region))
+            .unwrap_or_default();
+        let agrr_enabled = use_agrr_daemon_enabled();
+        let runner = OptimizeRunner {
+            pool: pool.clone(),
+            optimization: EntryScheduleOptimizationAgrrDaemonGateway::from_env(),
+            agrr_enabled,
+        };
+        let weather_loader = EntryScheduleWeatherLoader { state: &state };
+        let weather = match weather_loader.load_prediction_payload(
+            &FarmWrap(farm.clone()),
+            query.prediction_end_date.as_deref(),
+            SystemClock.today(),
         ) {
-            continue;
+            Ok(w) => w,
+            Err(err) => {
+                let (status, body) = entry_schedule_crops_weather_error(err);
+                return (status, Json(body)).into_response();
+            }
+        };
+        let translator = state.locale_translator(&headers);
+        let mut items = Vec::new();
+        for crop in reference_crops {
+            if !crop_reference_record_policy::visible_for_entry_schedule(
+                &crop,
+                Some(region.as_str()),
+                crop.region.as_deref(),
+            ) {
+                continue;
+            }
+            let wrap = CropWrap(crop.clone());
+            let result = runner.call(&wrap, &weather, &FarmWrap(farm.clone()));
+            let detail = entry_schedule_crop_mapper::crop_detail(
+                &wrap,
+                &result,
+                &translator,
+                &stage_rows(&crop_gateway, crop.id),
+                &SystemClock,
+            );
+            let mut list_item = detail.clone();
+            list_item.remove("sowing_windows");
+            list_item.remove("transplant_windows");
+            list_item.remove("reason_parts");
+            list_item.remove("crop_stages");
+            list_item.remove("phase_segments");
+            list_item.remove("rough_timeline");
+            items.push(Value::Object(list_item.into_iter().collect()));
         }
-        let wrap = CropWrap(crop.clone());
-        let result = runner.call(&wrap, &weather, &FarmWrap(farm.clone()));
-        let detail = entry_schedule_crop_mapper::crop_detail(
-            &wrap,
-            &result,
-            &translator,
-            &stage_rows(&crop_gateway, crop.id),
-            &SystemClock,
+        let page = paginate_entry_schedule_crops(items, query.limit, query.cursor.as_deref());
+        let prediction_meta = entry_schedule_crop_mapper::prediction_meta(
+            &FarmWrap(farm.clone()),
+            &weather,
+            SystemClock.today().year(),
         );
-        let mut list_item = detail.clone();
-        list_item.remove("sowing_windows");
-        list_item.remove("transplant_windows");
-        list_item.remove("reason_parts");
-        list_item.remove("crop_stages");
-        list_item.remove("phase_segments");
-        list_item.remove("rough_timeline");
-        items.push(Value::Object(list_item.into_iter().collect()));
+        (
+            StatusCode::OK,
+            Json(json!({
+                "farm": {
+                    "id": farm.id,
+                    "name": farm.name,
+                    "latitude": farm.latitude,
+                    "longitude": farm.longitude,
+                    "region": farm.region,
+                },
+                "prediction": prediction_meta,
+                "meta": {
+                    "total_count": page.total,
+                    "limit": page.limit,
+                    "next_cursor": page.next_cursor,
+                    "has_more": page.has_more,
+                },
+                "crops": page.page,
+            })),
+        )
+            .into_response()
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
-    let page = paginate_entry_schedule_crops(items, query.limit, query.cursor.as_deref());
-    let prediction_meta = entry_schedule_crop_mapper::prediction_meta(
-        &FarmWrap(farm.clone()),
-        &weather,
-        SystemClock.today().year(),
-    );
-    (
-        StatusCode::OK,
-        Json(json!({
-            "farm": {
-                "id": farm.id,
-                "name": farm.name,
-                "latitude": farm.latitude,
-                "longitude": farm.longitude,
-                "region": farm.region,
-            },
-            "prediction": prediction_meta,
-            "meta": {
-                "total_count": page.total,
-                "limit": page.limit,
-                "next_cursor": page.next_cursor,
-                "has_more": page.has_more,
-            },
-            "crops": page.page,
-        })),
-    )
-        .into_response()
 }
 
 #[cfg(test)]
@@ -731,10 +743,7 @@ mod tests {
     fn agrr_crop_builder_err_when_crop_has_no_agrr_requirement() {
         let (pool, _file) = crop_test_pool();
         insert_crop_with_method(&pool, 8, "要件なし", "direct_sow");
-        let builder = AgrrCropBuilder {
-            pool,
-            crop_id: 8,
-        };
+        let builder = AgrrCropBuilder { pool, crop_id: 8 };
         let err = builder
             .build_from(&NoopCropRequirementSource)
             .expect_err("crop without stages must not produce empty requirement JSON");
@@ -808,7 +817,9 @@ mod tests {
         let err = map_weather_prediction_error(WeatherPredictionError::InsufficientPredictionData(
             "weather payload has no data rows".into(),
         ));
-        assert!(err.downcast_ref::<PredictionPayloadMissingError>().is_some());
+        assert!(err
+            .downcast_ref::<PredictionPayloadMissingError>()
+            .is_some());
     }
 
     #[test]
@@ -816,7 +827,9 @@ mod tests {
         let err = map_weather_prediction_error(WeatherPredictionError::WeatherDataNotFound(
             "no data rows in cache".into(),
         ));
-        assert!(err.downcast_ref::<PredictionPayloadMissingError>().is_some());
+        assert!(err
+            .downcast_ref::<PredictionPayloadMissingError>()
+            .is_some());
     }
 
     #[test]
@@ -871,11 +884,16 @@ mod tests {
     #[test]
     fn show_presenter_maps_weather_prediction_failed_to_503_with_message() {
         let mut presenter = ShowPresenter { out: None };
-        presenter.on_failure(EntryScheduleFailure::weather_prediction_failed("daemon timeout"));
+        presenter.on_failure(EntryScheduleFailure::weather_prediction_failed(
+            "daemon timeout",
+        ));
         let out = presenter.out.expect("response");
         assert_eq!(out.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            out.body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            out.body
+                .get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("daemon timeout")
         );
         assert_eq!(
@@ -934,7 +952,7 @@ mod tests {
         });
         let loader = EntryScheduleWeatherLoader { state: &state };
         let err = loader
-            .load_prediction_payload(&farm, None, date!(2026-06-01))
+            .load_prediction_payload(&farm, None, date!(2026 - 06 - 01))
             .expect_err("weather location read must fail");
         assert!(
             err.downcast_ref::<WeatherLocationMissingError>().is_some(),
@@ -948,7 +966,9 @@ mod tests {
         let (status, body) = entry_schedule_crops_weather_error(err);
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("weather_location_required")
         );
     }
@@ -959,7 +979,9 @@ mod tests {
         let (status, body) = entry_schedule_crops_weather_error(err);
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("prediction_payload_missing")
         );
     }
@@ -970,7 +992,9 @@ mod tests {
         let (status, body) = entry_schedule_crops_weather_error(err);
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("daemon timeout")
         );
         assert!(!body.as_object().unwrap().contains_key("error_key"));
@@ -983,7 +1007,10 @@ mod tests {
         let out = presenter.out.expect("response");
         assert_eq!(out.status, StatusCode::NOT_FOUND);
         assert_eq!(
-            out.body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            out.body
+                .get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("crop not found")
         );
     }
@@ -995,7 +1022,10 @@ mod tests {
         let out = presenter.out.expect("response");
         assert_eq!(out.status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
-            out.body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            out.body
+                .get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("unexpected")
         );
     }
@@ -1010,15 +1040,26 @@ mod tests {
         ));
         let out = presenter.out.expect("response");
         assert_eq!(out.status, StatusCode::OK);
-        assert_eq!(out.body.get("farm").and_then(|v| v.get("id")).and_then(|v| v.as_i64()), Some(1));
-        assert!(
+        assert_eq!(
             out.body
-                .get("prediction")
-                .and_then(|v| v.get("chart_calendar_year"))
-                .and_then(|v| v.as_i64())
-                .is_some()
+                .get("farm")
+                .and_then(|v| v.get("id"))
+                .and_then(|v| v.as_i64()),
+            Some(1)
         );
-        assert_eq!(out.body.get("crop").and_then(|v| v.get("id")).and_then(|v| v.as_i64()), Some(2));
+        assert!(out
+            .body
+            .get("prediction")
+            .and_then(|v| v.get("chart_calendar_year"))
+            .and_then(|v| v.as_i64())
+            .is_some());
+        assert_eq!(
+            out.body
+                .get("crop")
+                .and_then(|v| v.get("id"))
+                .and_then(|v| v.as_i64()),
+            Some(2)
+        );
     }
 
     #[test]
@@ -1030,7 +1071,9 @@ mod tests {
             crop_gateway: CropSqliteGateway::new(pool),
         };
 
-        let rows = gateway.entry_schedule_ordered_stage_rows(5).expect("stage rows");
+        let rows = gateway
+            .entry_schedule_ordered_stage_rows(5)
+            .expect("stage rows");
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "Contract Stage");
@@ -1155,14 +1198,12 @@ mod tests {
                 Ok(())
             })
             .expect("drop farms");
-        let mapped = FarmSqliteGateway::new(db.pool)
-            .find_by_id(1)
-            .map_err(|_| {
-                (
-                    StatusCode::NOT_FOUND,
-                    Json(json!({"errors": ["farm not found"]})),
-                )
-            });
+        let mapped = FarmSqliteGateway::new(db.pool).find_by_id(1).map_err(|_| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"errors": ["farm not found"]})),
+            )
+        });
         let (status, Json(body)) = mapped.expect_err("load_farm must map DB errors to 404");
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["errors"][0], "farm not found");
@@ -1285,7 +1326,8 @@ mod tests {
         assert!(second.has_more);
         assert_eq!(second.next_cursor.as_deref(), Some("4"));
 
-        let third = paginate_entry_schedule_crops(vec!["a", "b", "c", "d", "e"], Some(2), Some("4"));
+        let third =
+            paginate_entry_schedule_crops(vec!["a", "b", "c", "d", "e"], Some(2), Some("4"));
         assert_eq!(third.page, vec!["e"]);
         assert!(!third.has_more);
         assert!(third.next_cursor.is_none());

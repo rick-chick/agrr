@@ -13,12 +13,7 @@ use agrr_domain::cultivation_plan::dtos::{
 };
 use agrr_domain::cultivation_plan::interactors::PublicPlanSaveInteractor;
 use agrr_domain::cultivation_plan::ports::PublicPlanSaveFromSessionOutputPort;
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::post,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
 use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -59,7 +54,10 @@ impl PublicPlanSaveFromSessionOutputPort for SavePresenter {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 failure.message.unwrap_or_else(|| "Save failed".into()),
             ),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error".to_string()),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error".to_string(),
+            ),
         };
         self.status = status;
         self.body = json!({"success": false, "errors": [error]});
@@ -71,51 +69,58 @@ async fn save_plan(
     jar: CookieJar,
     Json(body): Json<SavePlanBody>,
 ) -> (StatusCode, Json<Value>) {
-    let user_id = match user_id_from_session(&state, &jar) {
-        Ok(id) => id,
-        Err(status) => {
+    match crate::blocking::run_blocking_http(move || {
+        let user_id = match user_id_from_session(&state, &jar) {
+            Ok(id) => id,
+            Err(status) => {
+                return (
+                    status,
+                    Json(json!({"success": false, "errors": ["unauthorized"]})),
+                );
+            }
+        };
+        let pool = state.sqlite.clone();
+        let read_gateway = PublicPlanSaveReadSqliteGateway::new(pool.clone());
+        let farm_gateway = FarmSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let personal_org_gateway = PersonalOrganizationSqliteGateway::new(pool.clone());
+        let txn_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let persistence = PublicPlanSavePersistenceSqliteAdapter::new(pool);
+        let logger = NoopLogger;
+        let translator = PassthroughTranslator;
+        let mut presenter = SavePresenter {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            body: json!({"success": false, "errors": ["no response"]}),
+        };
+        let input = PublicPlanSaveInput {
+            plan_id: body.plan_id,
+            user_id,
+            session_data: None,
+        };
+        let mut interactor = PublicPlanSaveInteractor::new(
+            &mut presenter,
+            &txn_gateway,
+            &read_gateway,
+            &farm_gateway,
+            &persistence,
+            &logger,
+            &translator,
+            &scope_gateway,
+            &personal_org_gateway,
+        );
+        if interactor.call(&input).is_err() {
             return (
-                status,
-                Json(json!({"success": false, "errors": ["unauthorized"]})),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "errors": ["internal"]})),
             );
         }
-    };
-    let pool = state.sqlite.clone();
-    let read_gateway = PublicPlanSaveReadSqliteGateway::new(pool.clone());
-    let farm_gateway = FarmSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let personal_org_gateway = PersonalOrganizationSqliteGateway::new(pool.clone());
-    let txn_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let persistence = PublicPlanSavePersistenceSqliteAdapter::new(pool);
-    let logger = NoopLogger;
-    let translator = PassthroughTranslator;
-    let mut presenter = SavePresenter {
-        status: StatusCode::INTERNAL_SERVER_ERROR,
-        body: json!({"success": false, "errors": ["no response"]}),
-    };
-    let input = PublicPlanSaveInput {
-        plan_id: body.plan_id,
-        user_id,
-        session_data: None,
-    };
-    let mut interactor = PublicPlanSaveInteractor::new(
-        &mut presenter,
-        &txn_gateway,
-        &read_gateway,
-        &farm_gateway,
-        &persistence,
-        &logger,
-        &translator,
-        &scope_gateway,
-        &personal_org_gateway,
-    );
-    if interactor.call(&input).is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "errors": ["internal"]})),
-        );
+        (presenter.status, Json(presenter.body))
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => error,
     }
-    (presenter.status, Json(presenter.body))
 }
 
 #[cfg(test)]

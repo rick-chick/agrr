@@ -76,10 +76,7 @@ impl TaskScheduleSyncInteractorBundle {
         UpdateTaskScheduleSyncStateInteractor::new(&self.gateway, &self.broadcast)
     }
 
-    fn call(
-        &self,
-        input: UpdateTaskScheduleSyncStateInput<'_>,
-    ) -> Result<(), String> {
+    fn call(&self, input: UpdateTaskScheduleSyncStateInput<'_>) -> Result<(), String> {
         self.interactor().call(input).map_err(|e| e.to_string())
     }
 }
@@ -162,7 +159,9 @@ fn run_task_schedule_generation_with_plan_lock(
 ) -> Result<(), String> {
     state
         .plan_task_schedule_regen_locks
-        .with_plan_lock(plan_id, || run_task_schedule_generation_inner(state, plan_id))
+        .with_plan_lock(plan_id, || {
+            run_task_schedule_generation_inner(state, plan_id)
+        })
 }
 
 fn run_task_schedule_generation_inner(state: &AppState, plan_id: i64) -> Result<(), String> {
@@ -200,9 +199,7 @@ fn run_task_schedule_generation_inner(state: &AppState, plan_id: i64) -> Result<
             Ok(())
         }
         Ok(RunTaskScheduleGenerationOutcome::Failed { i18n_key }) => {
-            eprintln!(
-                "task schedule generation failed plan_id={plan_id} key={i18n_key}"
-            );
+            eprintln!("task schedule generation failed plan_id={plan_id} key={i18n_key}");
             Ok(())
         }
         Err(err) => Err(err.to_string()),
@@ -358,7 +355,10 @@ mod tests {
             }
         }
         if sync_state(&db.pool, 42) == sync_state::FAILED {
-            assert!(saw_failed, "failed generation should broadcast failed payload");
+            assert!(
+                saw_failed,
+                "failed generation should broadcast failed payload"
+            );
             let payload = failed_payload.expect("failed cable payload");
             assert!(
                 payload.contains("plans.task_schedules.sync_errors."),
@@ -473,7 +473,8 @@ mod tests {
         });
 
         assert!(
-            !wait_until(Duration::from_millis(120), || step_done.load(Ordering::SeqCst)),
+            !wait_until(Duration::from_millis(120), || step_done
+                .load(Ordering::SeqCst)),
             "optimization chain generation should block while plan lock is held"
         );
 

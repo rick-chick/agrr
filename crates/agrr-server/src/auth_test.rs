@@ -37,17 +37,23 @@ async fn developer_login(
     Query(query): Query<DevLoginQuery>,
     jar: CookieJar,
 ) -> Result<Response, StatusCode> {
-    mock_login_impl(
-        state,
-        query.return_to,
-        "dev_user_001",
-        "developer@agrr.dev",
-        "開発者",
-        "dev-avatar.svg",
-        true,
-        jar,
-    )
+    match crate::blocking::run_blocking_http(move || {
+        mock_login_impl(
+            state,
+            query.return_to,
+            "dev_user_001",
+            "developer@agrr.dev",
+            "開発者",
+            "dev-avatar.svg",
+            true,
+            jar,
+        )
+    })
     .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 
 async fn mock_login_as(
@@ -56,35 +62,46 @@ async fn mock_login_as(
     Query(query): Query<DevLoginQuery>,
     jar: CookieJar,
 ) -> Result<Response, StatusCode> {
-    let (google_id, email, name, admin) = match user.as_str() {
-        "developer" => ("dev_user_001", "developer@agrr.dev", "開発者", true),
-        "farmer" => ("farmer_user_001", "farmer@agrr.dev", "農家", false),
-        "researcher" => ("researcher_user_001", "researcher@agrr.dev", "研究者", false),
-        "contract_api" => (
-            "contract_api_user_001",
-            "contract-api@agrr.dev",
-            "Contract API",
-            false,
-        ),
-        "e2e_empty" => (
-            "e2e_empty_user_001",
-            "e2e-empty@agrr.dev",
-            "E2E Empty",
-            false,
-        ),
-        _ => return Ok(Redirect::to("/").into_response()),
-    };
-    mock_login_impl(
-        state,
-        query.return_to,
-        google_id,
-        email,
-        name,
-        "",
-        admin,
-        jar,
-    )
+    match crate::blocking::run_blocking_http(move || {
+        let (google_id, email, name, admin) = match user.as_str() {
+            "developer" => ("dev_user_001", "developer@agrr.dev", "開発者", true),
+            "farmer" => ("farmer_user_001", "farmer@agrr.dev", "農家", false),
+            "researcher" => (
+                "researcher_user_001",
+                "researcher@agrr.dev",
+                "研究者",
+                false,
+            ),
+            "contract_api" => (
+                "contract_api_user_001",
+                "contract-api@agrr.dev",
+                "Contract API",
+                false,
+            ),
+            "e2e_empty" => (
+                "e2e_empty_user_001",
+                "e2e-empty@agrr.dev",
+                "E2E Empty",
+                false,
+            ),
+            _ => return Ok(Redirect::to("/").into_response()),
+        };
+        mock_login_impl(
+            state,
+            query.return_to,
+            google_id,
+            email,
+            name,
+            "",
+            admin,
+            jar,
+        )
+    })
     .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 
 struct HtmlPresenter {
@@ -106,7 +123,11 @@ impl AuthTestMockLoginOutputPort for HtmlPresenter {
         self.alert = Some("auth_test.mock_data_missing".into());
     }
 
-    fn on_success_process_saved_plan(&mut self, session_id: &str, expires_at: time::OffsetDateTime) {
+    fn on_success_process_saved_plan(
+        &mut self,
+        session_id: &str,
+        expires_at: time::OffsetDateTime,
+    ) {
         self.cookie = Some((session_id.to_string(), expires_at));
     }
 
@@ -139,7 +160,7 @@ impl OauthConversionUrlAppenderPort for NoopAppender {
     }
 }
 
-async fn mock_login_impl(
+fn mock_login_impl(
     state: AppState,
     return_to: Option<String>,
     google_id: &str,
@@ -158,10 +179,7 @@ async fn mock_login_impl(
             .into_response());
     }
 
-    let pending_allowed = return_to
-        .as_deref()
-        .map(allowed_return_to)
-        .unwrap_or(false);
+    let pending_allowed = return_to.as_deref().map(allowed_return_to).unwrap_or(false);
     let input = AuthTestMockLoginInput::new(
         google_id,
         email,
@@ -182,8 +200,7 @@ async fn mock_login_impl(
         alert: None,
     };
 
-    let mut interactor =
-        AuthTestMockLoginInteractor::new(&mut presenter, &gateway, &appender);
+    let mut interactor = AuthTestMockLoginInteractor::new(&mut presenter, &gateway, &appender);
     interactor.call(&input, true);
 
     if let Some((session_id, expires)) = presenter.cookie {
@@ -200,9 +217,7 @@ async fn mock_login_impl(
         return Ok((jar, Redirect::temporary(&default_frontend_home())).into_response());
     }
 
-    let body = presenter
-        .alert
-        .unwrap_or_else(|| "login failed".into());
+    let body = presenter.alert.unwrap_or_else(|| "login failed".into());
     Ok((
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         format!("<html><body><p>{body}</p></body></html>"),

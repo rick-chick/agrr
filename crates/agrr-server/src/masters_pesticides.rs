@@ -13,9 +13,9 @@ use agrr_domain::pesticide::interactors::{
     PesticideListInteractor, PesticideUpdateInteractor,
 };
 use agrr_domain::pesticide::ports::{
-    CreateFailure, DestroyFailure, DetailFailure, PesticideCreateOutputPort,
+    CreateFailure, DestroyFailure, DetailFailure, ListFailure, PesticideCreateOutputPort,
     PesticideDestroyOutputPort, PesticideDetailOutputPort, PesticideListOutputPort,
-    PesticideUpdateOutputPort, ListFailure, UpdateFailure,
+    PesticideUpdateOutputPort, UpdateFailure,
 };
 use agrr_domain::shared::dtos::ReferencableListRow;
 use axum::{
@@ -99,26 +99,30 @@ async fn index(
     State(state): State<AppState>,
     auth: MastersUserId,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PesticideSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = ListPort(out.clone());
-    let mut interactor = PesticideListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PesticideSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = ListPort(out.clone());
+        let mut interactor =
+            PesticideListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct DetailPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl PesticideDetailOutputPort for DetailPort {
     fn on_success(&mut self, dto: PesticideDetailOutput) {
-        *self.0.lock().unwrap() = Some(Ok((
-            StatusCode::OK,
-            Json(pesticide_detail_json(&dto)),
-        )));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(pesticide_detail_json(&dto)))));
     }
     fn on_failure(&mut self, failure: DetailFailure) {
         let (status, body) = detail_failure(failure);
@@ -139,18 +143,24 @@ async fn show(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PesticideSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = DetailPort(out.clone());
-    let mut interactor =
-        PesticideDetailInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PesticideSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = DetailPort(out.clone());
+        let mut interactor =
+            PesticideDetailInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -202,10 +212,7 @@ fn valid_pesticide_create_attrs(attrs: &PesticideAttrs) -> bool {
 struct CreatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl PesticideCreateOutputPort for CreatePort {
     fn on_success(&mut self, entity: PesticideEntity) {
-        *self.0.lock().unwrap() = Some(Ok((
-            StatusCode::CREATED,
-            Json(pesticide_json(&entity)),
-        )));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::CREATED, Json(pesticide_json(&entity)))));
     }
     fn on_failure(&mut self, failure: CreateFailure) {
         let (status, body) = create_failure(failure);
@@ -226,45 +233,45 @@ async fn create(
     auth: MastersUserId,
     Json(payload): Json<PesticideRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.pesticide;
-    if !valid_pesticide_create_attrs(&body) {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": [PESTICIDE_REQUIRED_FIELDS_MSG]})),
-        ));
-    }
-    let user_id = auth.0;
-    let mut input = PesticideCreateInput::new(body.name.clone().unwrap_or_default());
-    input.active_ingredient = body.active_ingredient.clone();
-    input.description = body.description.clone();
-    input.crop_id = parse_optional_id(&body.crop_id);
-    input.pest_id = parse_optional_id(&body.pest_id);
-    input.region = body.region.clone();
-    input.is_reference = body.is_reference;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PesticideSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = CreatePort(out.clone());
-    let mut interactor = PesticideCreateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.pesticide;
+        if !valid_pesticide_create_attrs(&body) {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": [PESTICIDE_REQUIRED_FIELDS_MSG]})),
+            ));
+        }
+        let user_id = auth.0;
+        let mut input = PesticideCreateInput::new(body.name.clone().unwrap_or_default());
+        input.active_ingredient = body.active_ingredient.clone();
+        input.description = body.description.clone();
+        input.crop_id = parse_optional_id(&body.crop_id);
+        input.pest_id = parse_optional_id(&body.pest_id);
+        input.region = body.region.clone();
+        input.is_reference = body.is_reference;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PesticideSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = CreatePort(out.clone());
+        let mut interactor =
+            PesticideCreateInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct UpdatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl PesticideUpdateOutputPort for UpdatePort {
     fn on_success(&mut self, entity: PesticideEntity) {
-        *self.0.lock().unwrap() =
-            Some(Ok((StatusCode::OK, Json(pesticide_json(&entity)))));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(pesticide_json(&entity)))));
     }
     fn on_failure(&mut self, failure: UpdateFailure) {
         let (status, body) = update_failure(failure);
@@ -274,7 +281,10 @@ impl PesticideUpdateOutputPort for UpdatePort {
 
 fn update_failure(failure: UpdateFailure) -> (StatusCode, Value) {
     match failure {
-        UpdateFailure::Error(e) => (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [e.message]})),
+        UpdateFailure::Error(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"errors": [e.message]}),
+        ),
         UpdateFailure::Policy(_) => (StatusCode::FORBIDDEN, json!({"errors": ["forbidden"]})),
         UpdateFailure::ReferenceFlag(_) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -289,38 +299,41 @@ async fn update(
     Path(id): Path<i64>,
     Json(payload): Json<PesticideRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.pesticide;
-    let user_id = auth.0;
-    let input = PesticideUpdateInput {
-        pesticide_id: id,
-        name: body.name.clone(),
-        active_ingredient: body.active_ingredient.clone(),
-        description: body.description.clone(),
-        crop_id: parse_optional_id(&body.crop_id),
-        pest_id: parse_optional_id(&body.pest_id),
-        region: body.region.clone(),
-        is_reference: body.is_reference,
-    };
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PesticideSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = UpdatePort(out.clone());
-    let mut interactor = PesticideUpdateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.pesticide;
+        let user_id = auth.0;
+        let input = PesticideUpdateInput {
+            pesticide_id: id,
+            name: body.name.clone(),
+            active_ingredient: body.active_ingredient.clone(),
+            description: body.description.clone(),
+            crop_id: parse_optional_id(&body.crop_id),
+            pest_id: parse_optional_id(&body.pest_id),
+            region: body.region.clone(),
+            is_reference: body.is_reference,
+        };
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PesticideSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = UpdatePort(out.clone());
+        let mut interactor =
+            PesticideUpdateInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
-struct DestroyPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
+struct DestroyPort(
+    Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+);
 impl PesticideDestroyOutputPort for DestroyPort {
     fn on_success(&mut self, output: PesticideDestroyOutput) {
         *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(output.undo))));
@@ -345,24 +358,30 @@ async fn destroy(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PesticideSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut port = DestroyPort(out.clone());
-    let mut interactor = PesticideDestroyInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PesticideSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut port = DestroyPort(out.clone());
+        let mut interactor = PesticideDestroyInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -370,7 +389,9 @@ mod tests {
     use super::*;
     use agrr_domain::pesticide::dtos::PesticideDetailOutput;
     use agrr_domain::pesticide::entities::{PesticideEntity, PesticideEntityAttrs};
-    use agrr_domain::pesticide::ports::{CreateFailure, DestroyFailure, DetailFailure, ListFailure};
+    use agrr_domain::pesticide::ports::{
+        CreateFailure, DestroyFailure, DetailFailure, ListFailure,
+    };
     use agrr_domain::shared::dtos::Error;
     use agrr_domain::shared::dtos::ReferenceFlagChangeDeniedFailure;
     use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
@@ -471,7 +492,8 @@ mod tests {
 
     #[test]
     fn detail_failure_maps_not_found_and_policy() {
-        let (status, body) = detail_failure(DetailFailure::Error(Error::new("Pesticide not found")));
+        let (status, body) =
+            detail_failure(DetailFailure::Error(Error::new("Pesticide not found")));
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["errors"][0], "Pesticide not found");
 

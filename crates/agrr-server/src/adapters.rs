@@ -99,8 +99,12 @@ impl agrr_domain::cultivation_plan::gateways::CultivationPlanOptimizationEventsG
         total_area: f64,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match self {
-            Self::Cable(gateway) => gateway.broadcast_field_added(plan_id, plan_type, field_snapshot, total_area),
-            Self::Noop(gateway) => gateway.broadcast_field_added(plan_id, plan_type, field_snapshot, total_area),
+            Self::Cable(gateway) => {
+                gateway.broadcast_field_added(plan_id, plan_type, field_snapshot, total_area)
+            }
+            Self::Noop(gateway) => {
+                gateway.broadcast_field_added(plan_id, plan_type, field_snapshot, total_area)
+            }
         }
     }
 
@@ -112,8 +116,12 @@ impl agrr_domain::cultivation_plan::gateways::CultivationPlanOptimizationEventsG
         total_area: f64,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match self {
-            Self::Cable(gateway) => gateway.broadcast_field_removed(plan_id, plan_type, field_id, total_area),
-            Self::Noop(gateway) => gateway.broadcast_field_removed(plan_id, plan_type, field_id, total_area),
+            Self::Cable(gateway) => {
+                gateway.broadcast_field_removed(plan_id, plan_type, field_id, total_area)
+            }
+            Self::Noop(gateway) => {
+                gateway.broadcast_field_removed(plan_id, plan_type, field_id, total_area)
+            }
         }
     }
 

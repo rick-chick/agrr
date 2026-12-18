@@ -24,12 +24,7 @@ impl LocaleCatalog {
             .get(locale)
             .and_then(|m| m.get(key))
             .cloned()
-            .or_else(|| {
-                self.messages
-                    .get("ja")
-                    .and_then(|m| m.get(key))
-                    .cloned()
-            })
+            .or_else(|| self.messages.get("ja").and_then(|m| m.get(key)).cloned())
     }
 
     #[cfg(test)]
@@ -45,7 +40,14 @@ impl LocaleCatalog {
 }
 
 pub fn normalize_locale(locale: &str) -> &str {
-    match locale.split(',').next().unwrap_or(locale).trim().split('-').next() {
+    match locale
+        .split(',')
+        .next()
+        .unwrap_or(locale)
+        .trim()
+        .split('-')
+        .next()
+    {
         Some("us") => "en",
         Some("ja") => "ja",
         Some("en") => "en",
@@ -61,7 +63,10 @@ pub fn locales_dir_from_env() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("config/locales"))
 }
 
-fn load_dir_recursive(dir: &Path, out: &mut HashMap<String, HashMap<String, String>>) -> Result<(), String> {
+fn load_dir_recursive(
+    dir: &Path,
+    out: &mut HashMap<String, HashMap<String, String>>,
+) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("read_dir {}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -79,9 +84,11 @@ fn merge_yaml_file(
     path: &Path,
     out: &mut HashMap<String, HashMap<String, String>>,
 ) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     // Rails locale files may repeat keys in one file; Psych last-wins. serde_yaml rejects them.
-    let docs = YamlOwned::load_from_str(&text).map_err(|e| format!("yaml {}: {e}", path.display()))?;
+    let docs =
+        YamlOwned::load_from_str(&text).map_err(|e| format!("yaml {}: {e}", path.display()))?;
     let Some(root) = docs.into_iter().next() else {
         return Ok(());
     };

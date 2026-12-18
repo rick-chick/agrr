@@ -5,8 +5,7 @@ use agrr_adapters_sqlite::{
     FieldCultivationClimateSourceSqliteGateway, FieldCultivationCropSqliteGateway,
     FieldCultivationWeatherDataFromStorageGateway, SqlitePool,
 };
-use agrr_domain::weather_data::gateways::WeatherDataGateway;
-use std::sync::Arc;
+use agrr_domain::field_cultivation::dtos::FieldCultivationClimateFailure;
 use agrr_domain::field_cultivation::dtos::{
     FieldCultivationClimateDataInput, FieldCultivationClimateDataOutput,
 };
@@ -14,12 +13,13 @@ use agrr_domain::field_cultivation::interactors::FieldCultivationClimateDataInte
 use agrr_domain::field_cultivation::ports::{
     FieldCultivationClimateDataInputPort, FieldCultivationClimateDataOutputPort,
 };
-use agrr_domain::field_cultivation::dtos::FieldCultivationClimateFailure;
 use agrr_domain::shared::dtos::Error;
-use agrr_domain::work_record::errors::WorkRecordClimateSnapshotUnavailableError;
+use agrr_domain::weather_data::gateways::WeatherDataGateway;
 use agrr_domain::work_record::dtos::WorkRecordClimateSnapshot;
+use agrr_domain::work_record::errors::WorkRecordClimateSnapshotUnavailableError;
 use agrr_domain::work_record::gateways::WorkRecordClimateSnapshotGateway;
 use agrr_domain::work_record::mappers::snapshot_from_climate_output;
+use std::sync::Arc;
 use time::Date;
 
 use crate::adapters::{PassthroughTranslator, StderrLogger, SystemClock};
@@ -101,7 +101,9 @@ impl WorkRecordClimateSnapshotGateway for WorkRecordClimateSnapshotService {
         interactor.call(input)?;
 
         if let Some(failure) = presenter.failure {
-            return Err(Box::new(WorkRecordClimateSnapshotUnavailableError::new(failure)));
+            return Err(Box::new(WorkRecordClimateSnapshotUnavailableError::new(
+                failure,
+            )));
         }
 
         if let Some(output) = presenter.output {

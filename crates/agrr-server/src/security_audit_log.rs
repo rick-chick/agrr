@@ -131,8 +131,7 @@ pub fn log_backdoor_operation(operation: &str, outcome: &str, target_user_id: Op
 }
 
 pub fn log_backdoor_auth_failure(reason: &str) {
-    let mut record =
-        SecurityAuditRecord::new(SecurityAuditEventType::BackdoorAuthFailure, None);
+    let mut record = SecurityAuditRecord::new(SecurityAuditEventType::BackdoorAuthFailure, None);
     record.action = Some(reason.into());
     emit_security_audit_log(record);
 }
@@ -174,11 +173,8 @@ mod tests {
     #[test]
     fn format_reference_master_change_includes_resource_metadata() {
         let line = format_security_audit_log(
-            &SecurityAuditRecord::new(
-                SecurityAuditEventType::ReferenceMasterAdminChange,
-                Some(1),
-            )
-            .with_resource("pest", 99, "update"),
+            &SecurityAuditRecord::new(SecurityAuditEventType::ReferenceMasterAdminChange, Some(1))
+                .with_resource("pest", 99, "update"),
         );
         let json: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
         assert_eq!(
@@ -227,17 +223,13 @@ mod tests {
 
     #[test]
     fn format_backdoor_operation_includes_operation_and_outcome_without_token() {
-        let mut record =
-            SecurityAuditRecord::new(SecurityAuditEventType::BackdoorOperation, None);
+        let mut record = SecurityAuditRecord::new(SecurityAuditEventType::BackdoorOperation, None);
         record.action = Some("user_update:success".into());
         record.resource_type = Some("user".into());
         record.resource_id = Some(42);
         let line = format_security_audit_log(&record);
         let json: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
-        assert_eq!(
-            "backdoor_operation",
-            json["event_type"].as_str().unwrap()
-        );
+        assert_eq!("backdoor_operation", json["event_type"].as_str().unwrap());
         assert_eq!("user_update:success", json["action"].as_str().unwrap());
         assert_eq!(42, json["resource_id"].as_i64().unwrap());
         assert!(json.get("backdoor_token").is_none());

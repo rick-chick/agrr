@@ -3,16 +3,16 @@
 use crate::adapters::PassthroughTranslator;
 use agrr_adapters_sqlite::{FertilizeSqliteGateway, UserLookupSqliteGateway};
 use agrr_domain::fertilize::dtos::FertilizeCreateInput;
+use agrr_domain::fertilize::dtos::FertilizeUpdateInput;
 use agrr_domain::fertilize::entities::FertilizeEntity;
 use agrr_domain::fertilize::interactors::FertilizeCreateInteractor;
 use agrr_domain::fertilize::interactors::FertilizeUpdateInteractor;
+use agrr_domain::fertilize::ports::CreateFailure;
 use agrr_domain::fertilize::ports::{
     AiCreateInteractorPort, AiCreateResult, AiUpdateInteractorPort, AiUpdateResult,
     FertilizeCreateOutputPort, FertilizeUpdateOutputPort,
 };
-use agrr_domain::fertilize::dtos::FertilizeUpdateInput;
 use agrr_domain::shared::attr::{attr_map_from_pairs, AttrMap, AttrValue};
-use agrr_domain::fertilize::ports::CreateFailure;
 use serde_json::Value;
 
 pub struct FertilizeCreateForAiAdapter<'a> {

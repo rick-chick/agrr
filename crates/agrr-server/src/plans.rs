@@ -2,6 +2,7 @@
 
 use crate::adapters::{NoopLogger, PassthroughTranslator, SystemClock};
 use crate::optimization_job_chain::enqueue_private_plan_weather_prep_chain;
+use crate::plan_variance_learning::run_carryover_after_create;
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
@@ -11,15 +12,14 @@ use agrr_adapters_sqlite::{
     PrivatePlanCreateReadinessSqliteGateway, UserLookupSqliteGateway,
     UserOrganizationScopeSqliteGateway,
 };
-use agrr_domain::shared::gateways::UserLookupGateway;
 use agrr_domain::cultivation_plan::dtos::{
     CultivationPlanCreateAttrs, CultivationPlanInitFarm, CultivationPlanInitializeResult,
-    PrivateCultivationPlanDetail, PrivatePlanIndexPlanRow, PrivatePlanInitializeFromSelectionFailure,
-    PrivatePlanInitializeFromSelectionInput, PrivatePlanInitializeFromSelectionOutput,
-    PrivatePlanMasterFieldSeed,
+    PrivateCultivationPlanDetail, PrivatePlanIndexPlanRow,
+    PrivatePlanInitializeFromSelectionFailure, PrivatePlanInitializeFromSelectionInput,
+    PrivatePlanInitializeFromSelectionOutput, PrivatePlanMasterFieldSeed,
 };
-use agrr_domain::cultivation_plan::gateways::CultivationPlanGateway;
 use agrr_domain::cultivation_plan::gateways::CultivationPlanFieldMutationGateway;
+use agrr_domain::cultivation_plan::gateways::CultivationPlanGateway;
 use agrr_domain::cultivation_plan::interactors::{
     CultivationPlanDestroyInteractor, PrivateOwnedPlanDetailInteractor,
     PrivateOwnedPlansListInteractor, PrivatePlanInitializeFromSelectionInteractor,
@@ -31,6 +31,7 @@ use agrr_domain::cultivation_plan::ports::{
     PrivatePlanSessionIdGeneratorPort,
 };
 use agrr_domain::shared::dtos::Error;
+use agrr_domain::shared::gateways::UserLookupGateway;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -42,15 +43,11 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{json, Value};
 use time::Date;
-use crate::plan_variance_learning::run_carryover_after_create;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/plans", get(list_plans).post(create_plan))
-        .route(
-            "/api/v1/plans/{id}",
-            get(show_plan).delete(destroy_plan),
-        )
+        .route("/api/v1/plans/{id}", get(show_plan).delete(destroy_plan))
 }
 #[derive(Serialize, Debug)]
 struct PlanListItem {
@@ -127,45 +124,48 @@ async fn list_plans(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<Json<Vec<PlanListItem>>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
-    let pool = state.sqlite.clone();
-    let gateway = CultivationPlanPrivateReadSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
-    let mut presenter = ListPresenter { body: None };
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
+        let pool = state.sqlite.clone();
+        let gateway = CultivationPlanPrivateReadSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
+        let mut presenter = ListPresenter { body: None };
 
-    let mut interactor = PrivateOwnedPlansListInteractor::new(
-        &mut presenter,
-        user_id,
-        &gateway,
-        &translator,
-        &logger,
-        &user_lookup,
-    );
-    interactor.call().map_err(|_| {
-        (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["internal"]})),
-        )
-    })?;
+        let mut interactor = PrivateOwnedPlansListInteractor::new(
+            &mut presenter,
+            user_id,
+            &gateway,
+            &translator,
+            &logger,
+            &user_lookup,
+        );
+        interactor.call().map_err(|_| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
+            )
+        })?;
 
-    match presenter.body {
-        Some(Ok(items)) => Ok(Json(items)),
-        Some(Err((msg, _))) => Err((
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"errors": [msg]})),
-        )),
-        None => Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["no response"]})),
-        )),
-    }
+        match presenter.body {
+            Some(Ok(items)) => Ok(Json(items)),
+            Some(Err((msg, _))) => Err((
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"errors": [msg]})),
+            )),
+            None => Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["no response"]})),
+            )),
+        }
+    })
+    .await
 }
 
 async fn show_plan(
@@ -173,55 +173,58 @@ async fn show_plan(
     jar: CookieJar,
     Path(id): Path<i64>,
 ) -> Result<Json<PlanShowItem>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(serde_json::json!({"errors": ["unauthorized"]})),
-        )
-    })?;
-    let pool = state.sqlite.clone();
-    let snapshot_gateway = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let crop_gateway = CropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
-    let mut presenter = ShowPresenter { body: None };
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(serde_json::json!({"errors": ["unauthorized"]})),
+            )
+        })?;
+        let pool = state.sqlite.clone();
+        let snapshot_gateway = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let crop_gateway = CropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
+        let mut presenter = ShowPresenter { body: None };
 
-    let mut interactor = PrivateOwnedPlanDetailInteractor::new(
-        &mut presenter,
-        user_id,
-        &snapshot_gateway,
-        &plan_gateway,
-        &crop_gateway,
-        &translator,
-        &logger,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call_catch_all(id).map_err(|_| {
-        (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["internal"]})),
-        )
-    })?;
+        let mut interactor = PrivateOwnedPlanDetailInteractor::new(
+            &mut presenter,
+            user_id,
+            &snapshot_gateway,
+            &plan_gateway,
+            &crop_gateway,
+            &translator,
+            &logger,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call_catch_all(id).map_err(|_| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["internal"]})),
+            )
+        })?;
 
-    match presenter.body {
-        Some(ShowOutcome::Success(item)) => Ok(Json(item)),
-        Some(ShowOutcome::NotFound) => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"errors": ["Plan not found"]})),
-        )),
-        Some(ShowOutcome::Failure(msg)) => Err((
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"errors": [msg]})),
-        )),
-        None => Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"errors": ["no response"]})),
-        )),
-    }
+        match presenter.body {
+            Some(ShowOutcome::Success(item)) => Ok(Json(item)),
+            Some(ShowOutcome::NotFound) => Err((
+                axum::http::StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"errors": ["Plan not found"]})),
+            )),
+            Some(ShowOutcome::Failure(msg)) => Err((
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"errors": [msg]})),
+            )),
+            None => Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"errors": ["no response"]})),
+            )),
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -354,81 +357,84 @@ async fn create_plan(
     jar: CookieJar,
     Json(body): Json<CreatePlanBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar)
-        .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let farm_gateway = FarmSqliteGateway::new(pool.clone());
-    let field_read_gateway = FieldSqliteGateway::new(pool.clone());
-    let field_mutation = CultivationPlanFieldMutationSqliteGateway::new(pool.clone());
-    let readiness_gateway = PrivatePlanCreateReadinessSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(state.sqlite.clone());
-    let user = user_lookup.find(user_id);
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
-    let clock = SystemClock;
-    let mut presenter = CreatePresenter { body: None };
-    let initializer = PrivatePlanInitializer {
-        plan_gateway: &plan_gateway,
-        field_gateway: &field_mutation,
-    };
-    let session_gen = SessionIdGen;
-    let job_chain = JobChainAdapter { state: &state };
-    let mut interactor = PrivatePlanInitializeFromSelectionInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &farm_gateway,
-        &field_read_gateway,
-        &initializer,
-        &logger,
-        &translator,
-        &clock,
-        &session_gen,
-        &job_chain,
-        &readiness_gateway,
-    );
-    let input = PrivatePlanInitializeFromSelectionInput {
-        farm_id: body.plan.farm_id,
-        user,
-        plan_name: body.plan.plan_name,
-    };
-    interactor.call(&input).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": [e.to_string()]})),
-        )
-    })?;
-    match presenter.body {
-        Some(CreateOutcome::Success(id)) => {
-            if let Some(source_plan_id) = body.plan.carryover_from_plan_id {
-                if let Err(err) = run_carryover_after_create(
-                    &state,
-                    user_id,
-                    id,
-                    body.plan.farm_id,
-                    source_plan_id,
-                ) {
-                    let message = err
-                        .downcast_ref::<agrr_domain::shared::exceptions::RecordInvalidError>()
-                        .and_then(|invalid| invalid.detail_message())
-                        .unwrap_or("carryover failed")
-                        .to_string();
-                    return Err((
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(json!({"errors": [message]})),
-                    ));
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let farm_gateway = FarmSqliteGateway::new(pool.clone());
+        let field_read_gateway = FieldSqliteGateway::new(pool.clone());
+        let field_mutation = CultivationPlanFieldMutationSqliteGateway::new(pool.clone());
+        let readiness_gateway = PrivatePlanCreateReadinessSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(state.sqlite.clone());
+        let user = user_lookup.find(user_id);
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
+        let clock = SystemClock;
+        let mut presenter = CreatePresenter { body: None };
+        let initializer = PrivatePlanInitializer {
+            plan_gateway: &plan_gateway,
+            field_gateway: &field_mutation,
+        };
+        let session_gen = SessionIdGen;
+        let job_chain = JobChainAdapter { state: &state };
+        let mut interactor = PrivatePlanInitializeFromSelectionInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &farm_gateway,
+            &field_read_gateway,
+            &initializer,
+            &logger,
+            &translator,
+            &clock,
+            &session_gen,
+            &job_chain,
+            &readiness_gateway,
+        );
+        let input = PrivatePlanInitializeFromSelectionInput {
+            farm_id: body.plan.farm_id,
+            user,
+            plan_name: body.plan.plan_name,
+        };
+        interactor.call(&input).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": [e.to_string()]})),
+            )
+        })?;
+        match presenter.body {
+            Some(CreateOutcome::Success(id)) => {
+                if let Some(source_plan_id) = body.plan.carryover_from_plan_id {
+                    if let Err(err) = run_carryover_after_create(
+                        &state,
+                        user_id,
+                        id,
+                        body.plan.farm_id,
+                        source_plan_id,
+                    ) {
+                        let message = err
+                            .downcast_ref::<agrr_domain::shared::exceptions::RecordInvalidError>()
+                            .and_then(|invalid| invalid.detail_message())
+                            .unwrap_or("carryover failed")
+                            .to_string();
+                        return Err((
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            Json(json!({"errors": [message]})),
+                        ));
+                    }
                 }
+                Ok((StatusCode::CREATED, Json(json!({"id": id}))))
             }
-            Ok((StatusCode::CREATED, Json(json!({"id": id}))))
+            Some(CreateOutcome::Failure { status, message }) => {
+                Err((status, Json(json!({"errors": [message]}))))
+            }
+            None => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            )),
         }
-        Some(CreateOutcome::Failure { status, message }) => {
-            Err((status, Json(json!({"errors": [message]}))))
-        }
-        None => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        )),
-    }
+    })
+    .await
 }
 
 struct DestroyPresenter {
@@ -484,47 +490,49 @@ async fn destroy_plan(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar)
-        .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut presenter = DestroyPresenter { body: None };
-    let mut interactor = CultivationPlanDestroyInteractor::new(
-        &mut presenter,
-        user_id,
-        &plan_gateway,
-        &translator,
-        &user_lookup,
-        &scope_gateway,
-    );
-    interactor.call(id).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": [e.to_string()]})),
-        )
-    })?;
-    match presenter.body {
-        Some(DestroyOutcome::Success(body)) => Ok(Json(body)),
-        Some(DestroyOutcome::Failure { status, message }) => {
-            Err((status, Json(json!({"errors": [message]}))))
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut presenter = DestroyPresenter { body: None };
+        let mut interactor = CultivationPlanDestroyInteractor::new(
+            &mut presenter,
+            user_id,
+            &plan_gateway,
+            &translator,
+            &user_lookup,
+            &scope_gateway,
+        );
+        interactor.call(id).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": [e.to_string()]})),
+            )
+        })?;
+        match presenter.body {
+            Some(DestroyOutcome::Success(body)) => Ok(Json(body)),
+            Some(DestroyOutcome::Failure { status, message }) => {
+                Err((status, Json(json!({"errors": [message]}))))
+            }
+            None => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["no response"]})),
+            )),
         }
-        None => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"errors": ["no response"]})),
-        )),
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use agrr_domain::cultivation_plan::dtos::{
-        CultivationPlanDestroyOutput, PrivateCultivationPlanDetail,
-        PrivatePlanIndexPlanRow, PrivatePlanInitializeFromSelectionFailure,
-        PrivatePlanInitializeFromSelectionOutput,
+        CultivationPlanDestroyOutput, PrivateCultivationPlanDetail, PrivatePlanIndexPlanRow,
+        PrivatePlanInitializeFromSelectionFailure, PrivatePlanInitializeFromSelectionOutput,
     };
     use agrr_domain::cultivation_plan::ports::{
         CultivationPlanDestroyOutputPort, PrivateOwnedPlanDetailOutputPort,
@@ -548,7 +556,10 @@ mod tests {
             plan_year: Some(2026),
         }]);
 
-        let items = presenter.body.expect("presenter wrote body").expect("success");
+        let items = presenter
+            .body
+            .expect("presenter wrote body")
+            .expect("success");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, 9);
         assert_eq!(items[0].farm_name, "North");
@@ -561,7 +572,10 @@ mod tests {
         presenter.on_failure(Error {
             message: "list denied".into(),
         });
-        let err = presenter.body.expect("presenter wrote body").expect_err("failure");
+        let err = presenter
+            .body
+            .expect("presenter wrote body")
+            .expect_err("failure");
         assert_eq!(err.0, "list denied");
         assert_eq!(err.1, 422);
     }
@@ -570,10 +584,7 @@ mod tests {
     fn show_presenter_maps_not_found() {
         let mut presenter = ShowPresenter { body: None };
         presenter.on_not_found();
-        assert!(matches!(
-            presenter.body,
-            Some(ShowOutcome::NotFound)
-        ));
+        assert!(matches!(presenter.body, Some(ShowOutcome::NotFound)));
     }
 
     #[test]

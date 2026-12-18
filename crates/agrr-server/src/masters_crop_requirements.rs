@@ -1,7 +1,7 @@
 //! Nested crop stage requirements under masters crops.
 
-use crate::masters_crop_stages::ensure_authorized_crop_stage;
 use crate::masters_auth::MastersUserId;
+use crate::masters_crop_stages::ensure_authorized_crop_stage;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
     CropSqliteGateway, NutrientRequirementSqliteGateway, SunshineRequirementSqliteGateway,
@@ -44,43 +44,42 @@ use axum::{
 use serde_json::{json, Value};
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .nest(
-            "/api/v1/masters/crops/{crop_id}/crop_stages/{stage_id}",
-            Router::new()
-                .route(
-                    "/temperature_requirement",
-                    get(temperature_show)
-                        .post(temperature_create)
-                        .put(temperature_update)
-                        .patch(temperature_update)
-                        .delete(temperature_destroy),
-                )
-                .route(
-                    "/thermal_requirement",
-                    get(thermal_show)
-                        .post(thermal_create)
-                        .put(thermal_update)
-                        .patch(thermal_update)
-                        .delete(thermal_destroy),
-                )
-                .route(
-                    "/sunshine_requirement",
-                    get(sunshine_show)
-                        .post(sunshine_create)
-                        .put(sunshine_update)
-                        .patch(sunshine_update)
-                        .delete(sunshine_destroy),
-                )
-                .route(
-                    "/nutrient_requirement",
-                    get(nutrient_show)
-                        .post(nutrient_create)
-                        .put(nutrient_update)
-                        .patch(nutrient_update)
-                        .delete(nutrient_destroy),
-                ),
-        )
+    Router::new().nest(
+        "/api/v1/masters/crops/{crop_id}/crop_stages/{stage_id}",
+        Router::new()
+            .route(
+                "/temperature_requirement",
+                get(temperature_show)
+                    .post(temperature_create)
+                    .put(temperature_update)
+                    .patch(temperature_update)
+                    .delete(temperature_destroy),
+            )
+            .route(
+                "/thermal_requirement",
+                get(thermal_show)
+                    .post(thermal_create)
+                    .put(thermal_update)
+                    .patch(thermal_update)
+                    .delete(thermal_destroy),
+            )
+            .route(
+                "/sunshine_requirement",
+                get(sunshine_show)
+                    .post(sunshine_create)
+                    .put(sunshine_update)
+                    .patch(sunshine_update)
+                    .delete(sunshine_destroy),
+            )
+            .route(
+                "/nutrient_requirement",
+                get(nutrient_show)
+                    .post(nutrient_create)
+                    .put(nutrient_update)
+                    .patch(nutrient_update)
+                    .delete(nutrient_destroy),
+            ),
+    )
 }
 
 fn temperature_json(e: &TemperatureRequirementEntity) -> Value {
@@ -153,10 +152,7 @@ fn crop_stage_requirement_temperature_show_already_exists() -> (StatusCode, Valu
 }
 
 fn crop_stage_requirement_write_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["not found"]}))
 }
 
 fn crop_stage_requirement_write_already_exists() -> (StatusCode, Value) {
@@ -167,10 +163,7 @@ fn crop_stage_requirement_write_already_exists() -> (StatusCode, Value) {
 }
 
 fn crop_stage_requirement_validation_errors(errors: Vec<String>) -> (StatusCode, Value) {
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"errors": errors}),
-    )
+    (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": errors}))
 }
 
 async fn temperature_show(
@@ -178,57 +171,61 @@ async fn temperature_show(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false).await?;
-    let pool = state.sqlite.clone();
-    let req_gw = TemperatureRequirementSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-        body: Value,
-    }
-    impl MastersTemperatureRequirementOutputPort for Port {
-        fn on_show_success(&mut self, e: TemperatureRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = temperature_json(&e);
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false)?;
+        let pool = state.sqlite.clone();
+        let req_gw = TemperatureRequirementSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
+            body: Value,
         }
-        fn on_create_success(&mut self, e: TemperatureRequirementEntity) {
-            self.status = StatusCode::CREATED;
-            self.body = temperature_json(&e);
+        impl MastersTemperatureRequirementOutputPort for Port {
+            fn on_show_success(&mut self, e: TemperatureRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = temperature_json(&e);
+            }
+            fn on_create_success(&mut self, e: TemperatureRequirementEntity) {
+                self.status = StatusCode::CREATED;
+                self.body = temperature_json(&e);
+            }
+            fn on_update_success(&mut self, e: TemperatureRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = temperature_json(&e);
+            }
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                let (status, body) =
+                    crop_stage_requirement_show_not_found("TemperatureRequirement");
+                self.status = status;
+                self.body = body;
+            }
+            fn on_already_exists(&mut self) {
+                let (status, body) = crop_stage_requirement_temperature_show_already_exists();
+                self.status = status;
+                self.body = body;
+            }
+            fn on_validation_errors(&mut self, errors: Vec<String>) {
+                let (status, body) = crop_stage_requirement_validation_errors(errors);
+                self.status = status;
+                self.body = body;
+            }
         }
-        fn on_update_success(&mut self, e: TemperatureRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = temperature_json(&e);
-        }
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
-        }
-        fn on_not_found(&mut self) {
-            let (status, body) = crop_stage_requirement_show_not_found("TemperatureRequirement");
-            self.status = status;
-            self.body = body;
-        }
-        fn on_already_exists(&mut self) {
-            let (status, body) = crop_stage_requirement_temperature_show_already_exists();
-            self.status = status;
-            self.body = body;
-        }
-        fn on_validation_errors(&mut self, errors: Vec<String>) {
-            let (status, body) = crop_stage_requirement_validation_errors(errors);
-            self.status = status;
-            self.body = body;
-        }
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-        body: json!({}),
-    };
-    let mut interactor = MastersTemperatureRequirementShowInteractor::new(&mut port, &req_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok((port.status, Json(port.body)))
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+            body: json!({}),
+        };
+        let mut interactor = MastersTemperatureRequirementShowInteractor::new(&mut port, &req_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok((port.status, Json(port.body)))
+    })
+    .await
 }
 
 async fn temperature_create(
@@ -237,7 +234,10 @@ async fn temperature_create(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    temperature_write(state, auth, crop_id, stage_id, body, true).await
+    crate::blocking::run_blocking_http_result(move || {
+        temperature_write(state, auth, crop_id, stage_id, body, true)
+    })
+    .await
 }
 
 async fn temperature_update(
@@ -246,10 +246,13 @@ async fn temperature_update(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    temperature_write(state, auth, crop_id, stage_id, body, false).await
+    crate::blocking::run_blocking_http_result(move || {
+        temperature_write(state, auth, crop_id, stage_id, body, false)
+    })
+    .await
 }
 
-async fn temperature_write(
+fn temperature_write(
     state: AppState,
     auth: MastersUserId,
     crop_id: i64,
@@ -258,7 +261,7 @@ async fn temperature_write(
     create: bool,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
+    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
     let pool = state.sqlite.clone();
     let req_gw = TemperatureRequirementSqliteGateway::new(pool.clone());
     let crop_gw = CropSqliteGateway::new(pool);
@@ -319,36 +322,40 @@ async fn temperature_destroy(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
-    let pool = state.sqlite.clone();
-    let crop_gw = CropSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-    }
-    impl MastersTemperatureRequirementOutputPort for Port {
-        fn on_show_success(&mut self, _: TemperatureRequirementEntity) {}
-        fn on_create_success(&mut self, _: TemperatureRequirementEntity) {}
-        fn on_update_success(&mut self, _: TemperatureRequirementEntity) {}
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
+        let pool = state.sqlite.clone();
+        let crop_gw = CropSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
         }
-        fn on_not_found(&mut self) {
-            self.status = StatusCode::NOT_FOUND;
+        impl MastersTemperatureRequirementOutputPort for Port {
+            fn on_show_success(&mut self, _: TemperatureRequirementEntity) {}
+            fn on_create_success(&mut self, _: TemperatureRequirementEntity) {}
+            fn on_update_success(&mut self, _: TemperatureRequirementEntity) {}
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                self.status = StatusCode::NOT_FOUND;
+            }
+            fn on_already_exists(&mut self) {}
+            fn on_validation_errors(&mut self, _: Vec<String>) {}
         }
-        fn on_already_exists(&mut self) {}
-        fn on_validation_errors(&mut self, _: Vec<String>) {}
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-    };
-    let mut interactor = MastersTemperatureRequirementDestroyInteractor::new(&mut port, &crop_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok(port.status)
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+        };
+        let mut interactor =
+            MastersTemperatureRequirementDestroyInteractor::new(&mut port, &crop_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok(port.status)
+    })
+    .await
 }
 
 async fn thermal_show(
@@ -356,57 +363,60 @@ async fn thermal_show(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false).await?;
-    let pool = state.sqlite.clone();
-    let req_gw = ThermalRequirementSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-        body: Value,
-    }
-    impl MastersThermalRequirementOutputPort for Port {
-        fn on_show_success(&mut self, e: ThermalRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = thermal_json(&e);
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false)?;
+        let pool = state.sqlite.clone();
+        let req_gw = ThermalRequirementSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
+            body: Value,
         }
-        fn on_create_success(&mut self, e: ThermalRequirementEntity) {
-            self.status = StatusCode::CREATED;
-            self.body = thermal_json(&e);
+        impl MastersThermalRequirementOutputPort for Port {
+            fn on_show_success(&mut self, e: ThermalRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = thermal_json(&e);
+            }
+            fn on_create_success(&mut self, e: ThermalRequirementEntity) {
+                self.status = StatusCode::CREATED;
+                self.body = thermal_json(&e);
+            }
+            fn on_update_success(&mut self, e: ThermalRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = thermal_json(&e);
+            }
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                let (status, body) = crop_stage_requirement_show_not_found("ThermalRequirement");
+                self.status = status;
+                self.body = body;
+            }
+            fn on_already_exists(&mut self) {
+                let (status, body) = crop_stage_requirement_write_already_exists();
+                self.status = status;
+                self.body = body;
+            }
+            fn on_validation_errors(&mut self, errors: Vec<String>) {
+                let (status, body) = crop_stage_requirement_validation_errors(errors);
+                self.status = status;
+                self.body = body;
+            }
         }
-        fn on_update_success(&mut self, e: ThermalRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = thermal_json(&e);
-        }
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
-        }
-        fn on_not_found(&mut self) {
-            let (status, body) = crop_stage_requirement_show_not_found("ThermalRequirement");
-            self.status = status;
-            self.body = body;
-        }
-        fn on_already_exists(&mut self) {
-            let (status, body) = crop_stage_requirement_write_already_exists();
-            self.status = status;
-            self.body = body;
-        }
-        fn on_validation_errors(&mut self, errors: Vec<String>) {
-            let (status, body) = crop_stage_requirement_validation_errors(errors);
-            self.status = status;
-            self.body = body;
-        }
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-        body: json!({}),
-    };
-    let mut interactor = MastersThermalRequirementShowInteractor::new(&mut port, &req_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok((port.status, Json(port.body)))
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+            body: json!({}),
+        };
+        let mut interactor = MastersThermalRequirementShowInteractor::new(&mut port, &req_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok((port.status, Json(port.body)))
+    })
+    .await
 }
 
 async fn thermal_create(
@@ -415,7 +425,10 @@ async fn thermal_create(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    thermal_write(state, auth, crop_id, stage_id, body, true).await
+    crate::blocking::run_blocking_http_result(move || {
+        thermal_write(state, auth, crop_id, stage_id, body, true)
+    })
+    .await
 }
 
 async fn thermal_update(
@@ -424,10 +437,13 @@ async fn thermal_update(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    thermal_write(state, auth, crop_id, stage_id, body, false).await
+    crate::blocking::run_blocking_http_result(move || {
+        thermal_write(state, auth, crop_id, stage_id, body, false)
+    })
+    .await
 }
 
-async fn thermal_write(
+fn thermal_write(
     state: AppState,
     auth: MastersUserId,
     crop_id: i64,
@@ -436,7 +452,7 @@ async fn thermal_write(
     create: bool,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
+    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
     let pool = state.sqlite.clone();
     let req_gw = ThermalRequirementSqliteGateway::new(pool.clone());
     let crop_gw = CropSqliteGateway::new(pool);
@@ -497,36 +513,39 @@ async fn thermal_destroy(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
-    let pool = state.sqlite.clone();
-    let crop_gw = CropSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-    }
-    impl MastersThermalRequirementOutputPort for Port {
-        fn on_show_success(&mut self, _: ThermalRequirementEntity) {}
-        fn on_create_success(&mut self, _: ThermalRequirementEntity) {}
-        fn on_update_success(&mut self, _: ThermalRequirementEntity) {}
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
+        let pool = state.sqlite.clone();
+        let crop_gw = CropSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
         }
-        fn on_not_found(&mut self) {
-            self.status = StatusCode::NOT_FOUND;
+        impl MastersThermalRequirementOutputPort for Port {
+            fn on_show_success(&mut self, _: ThermalRequirementEntity) {}
+            fn on_create_success(&mut self, _: ThermalRequirementEntity) {}
+            fn on_update_success(&mut self, _: ThermalRequirementEntity) {}
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                self.status = StatusCode::NOT_FOUND;
+            }
+            fn on_already_exists(&mut self) {}
+            fn on_validation_errors(&mut self, _: Vec<String>) {}
         }
-        fn on_already_exists(&mut self) {}
-        fn on_validation_errors(&mut self, _: Vec<String>) {}
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-    };
-    let mut interactor = MastersThermalRequirementDestroyInteractor::new(&mut port, &crop_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok(port.status)
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+        };
+        let mut interactor = MastersThermalRequirementDestroyInteractor::new(&mut port, &crop_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok(port.status)
+    })
+    .await
 }
 
 async fn sunshine_show(
@@ -534,57 +553,60 @@ async fn sunshine_show(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false).await?;
-    let pool = state.sqlite.clone();
-    let req_gw = SunshineRequirementSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-        body: Value,
-    }
-    impl MastersSunshineRequirementOutputPort for Port {
-        fn on_show_success(&mut self, e: SunshineRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = sunshine_json(&e);
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false)?;
+        let pool = state.sqlite.clone();
+        let req_gw = SunshineRequirementSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
+            body: Value,
         }
-        fn on_create_success(&mut self, e: SunshineRequirementEntity) {
-            self.status = StatusCode::CREATED;
-            self.body = sunshine_json(&e);
+        impl MastersSunshineRequirementOutputPort for Port {
+            fn on_show_success(&mut self, e: SunshineRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = sunshine_json(&e);
+            }
+            fn on_create_success(&mut self, e: SunshineRequirementEntity) {
+                self.status = StatusCode::CREATED;
+                self.body = sunshine_json(&e);
+            }
+            fn on_update_success(&mut self, e: SunshineRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = sunshine_json(&e);
+            }
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                let (status, body) = crop_stage_requirement_write_not_found();
+                self.status = status;
+                self.body = body;
+            }
+            fn on_already_exists(&mut self) {
+                let (status, body) = crop_stage_requirement_write_already_exists();
+                self.status = status;
+                self.body = body;
+            }
+            fn on_validation_errors(&mut self, errors: Vec<String>) {
+                let (status, body) = crop_stage_requirement_validation_errors(errors);
+                self.status = status;
+                self.body = body;
+            }
         }
-        fn on_update_success(&mut self, e: SunshineRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = sunshine_json(&e);
-        }
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
-        }
-        fn on_not_found(&mut self) {
-            let (status, body) = crop_stage_requirement_write_not_found();
-            self.status = status;
-            self.body = body;
-        }
-        fn on_already_exists(&mut self) {
-            let (status, body) = crop_stage_requirement_write_already_exists();
-            self.status = status;
-            self.body = body;
-        }
-        fn on_validation_errors(&mut self, errors: Vec<String>) {
-            let (status, body) = crop_stage_requirement_validation_errors(errors);
-            self.status = status;
-            self.body = body;
-        }
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-        body: json!({}),
-    };
-    let mut interactor = MastersSunshineRequirementShowInteractor::new(&mut port, &req_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok((port.status, Json(port.body)))
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+            body: json!({}),
+        };
+        let mut interactor = MastersSunshineRequirementShowInteractor::new(&mut port, &req_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok((port.status, Json(port.body)))
+    })
+    .await
 }
 
 async fn sunshine_create(
@@ -593,7 +615,10 @@ async fn sunshine_create(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    sunshine_write(state, auth, crop_id, stage_id, body, true).await
+    crate::blocking::run_blocking_http_result(move || {
+        sunshine_write(state, auth, crop_id, stage_id, body, true)
+    })
+    .await
 }
 
 async fn sunshine_update(
@@ -602,10 +627,13 @@ async fn sunshine_update(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    sunshine_write(state, auth, crop_id, stage_id, body, false).await
+    crate::blocking::run_blocking_http_result(move || {
+        sunshine_write(state, auth, crop_id, stage_id, body, false)
+    })
+    .await
 }
 
-async fn sunshine_write(
+fn sunshine_write(
     state: AppState,
     auth: MastersUserId,
     crop_id: i64,
@@ -614,7 +642,7 @@ async fn sunshine_write(
     create: bool,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
+    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
     let pool = state.sqlite.clone();
     let req_gw = SunshineRequirementSqliteGateway::new(pool.clone());
     let crop_gw = CropSqliteGateway::new(pool);
@@ -675,36 +703,39 @@ async fn sunshine_destroy(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
-    let pool = state.sqlite.clone();
-    let crop_gw = CropSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-    }
-    impl MastersSunshineRequirementOutputPort for Port {
-        fn on_show_success(&mut self, _: SunshineRequirementEntity) {}
-        fn on_create_success(&mut self, _: SunshineRequirementEntity) {}
-        fn on_update_success(&mut self, _: SunshineRequirementEntity) {}
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
+        let pool = state.sqlite.clone();
+        let crop_gw = CropSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
         }
-        fn on_not_found(&mut self) {
-            self.status = StatusCode::NOT_FOUND;
+        impl MastersSunshineRequirementOutputPort for Port {
+            fn on_show_success(&mut self, _: SunshineRequirementEntity) {}
+            fn on_create_success(&mut self, _: SunshineRequirementEntity) {}
+            fn on_update_success(&mut self, _: SunshineRequirementEntity) {}
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                self.status = StatusCode::NOT_FOUND;
+            }
+            fn on_already_exists(&mut self) {}
+            fn on_validation_errors(&mut self, _: Vec<String>) {}
         }
-        fn on_already_exists(&mut self) {}
-        fn on_validation_errors(&mut self, _: Vec<String>) {}
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-    };
-    let mut interactor = MastersSunshineRequirementDestroyInteractor::new(&mut port, &crop_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok(port.status)
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+        };
+        let mut interactor = MastersSunshineRequirementDestroyInteractor::new(&mut port, &crop_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok(port.status)
+    })
+    .await
 }
 
 async fn nutrient_show(
@@ -712,57 +743,60 @@ async fn nutrient_show(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false).await?;
-    let pool = state.sqlite.clone();
-    let req_gw = NutrientRequirementSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-        body: Value,
-    }
-    impl MastersNutrientRequirementOutputPort for Port {
-        fn on_show_success(&mut self, e: NutrientRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = nutrient_json(&e);
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, false)?;
+        let pool = state.sqlite.clone();
+        let req_gw = NutrientRequirementSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
+            body: Value,
         }
-        fn on_create_success(&mut self, e: NutrientRequirementEntity) {
-            self.status = StatusCode::CREATED;
-            self.body = nutrient_json(&e);
+        impl MastersNutrientRequirementOutputPort for Port {
+            fn on_show_success(&mut self, e: NutrientRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = nutrient_json(&e);
+            }
+            fn on_create_success(&mut self, e: NutrientRequirementEntity) {
+                self.status = StatusCode::CREATED;
+                self.body = nutrient_json(&e);
+            }
+            fn on_update_success(&mut self, e: NutrientRequirementEntity) {
+                self.status = StatusCode::OK;
+                self.body = nutrient_json(&e);
+            }
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                let (status, body) = crop_stage_requirement_write_not_found();
+                self.status = status;
+                self.body = body;
+            }
+            fn on_already_exists(&mut self) {
+                let (status, body) = crop_stage_requirement_write_already_exists();
+                self.status = status;
+                self.body = body;
+            }
+            fn on_validation_errors(&mut self, errors: Vec<String>) {
+                let (status, body) = crop_stage_requirement_validation_errors(errors);
+                self.status = status;
+                self.body = body;
+            }
         }
-        fn on_update_success(&mut self, e: NutrientRequirementEntity) {
-            self.status = StatusCode::OK;
-            self.body = nutrient_json(&e);
-        }
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
-        }
-        fn on_not_found(&mut self) {
-            let (status, body) = crop_stage_requirement_write_not_found();
-            self.status = status;
-            self.body = body;
-        }
-        fn on_already_exists(&mut self) {
-            let (status, body) = crop_stage_requirement_write_already_exists();
-            self.status = status;
-            self.body = body;
-        }
-        fn on_validation_errors(&mut self, errors: Vec<String>) {
-            let (status, body) = crop_stage_requirement_validation_errors(errors);
-            self.status = status;
-            self.body = body;
-        }
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-        body: json!({}),
-    };
-    let mut interactor = MastersNutrientRequirementShowInteractor::new(&mut port, &req_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok((port.status, Json(port.body)))
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+            body: json!({}),
+        };
+        let mut interactor = MastersNutrientRequirementShowInteractor::new(&mut port, &req_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok((port.status, Json(port.body)))
+    })
+    .await
 }
 
 async fn nutrient_create(
@@ -771,7 +805,10 @@ async fn nutrient_create(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    nutrient_write(state, auth, crop_id, stage_id, body, true).await
+    crate::blocking::run_blocking_http_result(move || {
+        nutrient_write(state, auth, crop_id, stage_id, body, true)
+    })
+    .await
 }
 
 async fn nutrient_update(
@@ -780,10 +817,13 @@ async fn nutrient_update(
     Path((crop_id, stage_id)): Path<(i64, i64)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    nutrient_write(state, auth, crop_id, stage_id, body, false).await
+    crate::blocking::run_blocking_http_result(move || {
+        nutrient_write(state, auth, crop_id, stage_id, body, false)
+    })
+    .await
 }
 
-async fn nutrient_write(
+fn nutrient_write(
     state: AppState,
     auth: MastersUserId,
     crop_id: i64,
@@ -792,7 +832,7 @@ async fn nutrient_write(
     create: bool,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
+    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
     let pool = state.sqlite.clone();
     let req_gw = NutrientRequirementSqliteGateway::new(pool.clone());
     let crop_gw = CropSqliteGateway::new(pool);
@@ -853,36 +893,39 @@ async fn nutrient_destroy(
     auth: MastersUserId,
     Path((crop_id, stage_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true).await?;
-    let pool = state.sqlite.clone();
-    let crop_gw = CropSqliteGateway::new(pool);
-    struct Port {
-        status: StatusCode,
-    }
-    impl MastersNutrientRequirementOutputPort for Port {
-        fn on_show_success(&mut self, _: NutrientRequirementEntity) {}
-        fn on_create_success(&mut self, _: NutrientRequirementEntity) {}
-        fn on_update_success(&mut self, _: NutrientRequirementEntity) {}
-        fn on_destroy_success(&mut self) {
-            self.status = StatusCode::NO_CONTENT;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        ensure_authorized_crop_stage(&state, user_id, crop_id, stage_id, true)?;
+        let pool = state.sqlite.clone();
+        let crop_gw = CropSqliteGateway::new(pool);
+        struct Port {
+            status: StatusCode,
         }
-        fn on_not_found(&mut self) {
-            self.status = StatusCode::NOT_FOUND;
+        impl MastersNutrientRequirementOutputPort for Port {
+            fn on_show_success(&mut self, _: NutrientRequirementEntity) {}
+            fn on_create_success(&mut self, _: NutrientRequirementEntity) {}
+            fn on_update_success(&mut self, _: NutrientRequirementEntity) {}
+            fn on_destroy_success(&mut self) {
+                self.status = StatusCode::NO_CONTENT;
+            }
+            fn on_not_found(&mut self) {
+                self.status = StatusCode::NOT_FOUND;
+            }
+            fn on_already_exists(&mut self) {}
+            fn on_validation_errors(&mut self, _: Vec<String>) {}
         }
-        fn on_already_exists(&mut self) {}
-        fn on_validation_errors(&mut self, _: Vec<String>) {}
-    }
-    let mut port = Port {
-        status: StatusCode::NOT_FOUND,
-    };
-    let mut interactor = MastersNutrientRequirementDestroyInteractor::new(&mut port, &crop_gw);
-    interactor
-        .call(CropStageDetailInput {
-            crop_stage_id: stage_id,
-        })
-        .map_err(|_| crop_stage_requirement_internal_http_error())?;
-    Ok(port.status)
+        let mut port = Port {
+            status: StatusCode::NOT_FOUND,
+        };
+        let mut interactor = MastersNutrientRequirementDestroyInteractor::new(&mut port, &crop_gw);
+        interactor
+            .call(CropStageDetailInput {
+                crop_stage_id: stage_id,
+            })
+            .map_err(|_| crop_stage_requirement_internal_http_error())?;
+        Ok(port.status)
+    })
+    .await
 }
 
 #[cfg(test)]

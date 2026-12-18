@@ -7,11 +7,16 @@ use crate::adapters::SystemClock;
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
 use agrr_adapters_gcs::WorkRecordPhotoGcsStore;
-use agrr_adapters_sqlite::{CultivationPlanSqliteGateway, UserOrganizationScopeSqliteGateway, WorkRecordPhotoSqliteGateway};
+use agrr_adapters_sqlite::{
+    CultivationPlanSqliteGateway, UserOrganizationScopeSqliteGateway, WorkRecordPhotoSqliteGateway,
+};
 use agrr_domain::shared::org_scope::member_organization_ids;
 use agrr_domain::shared::ports::ClockPort;
 use agrr_domain::work_record::dtos::WorkRecordPhotoRead;
-use agrr_domain::work_record::gateways::{photo_row_to_read, WorkRecordPhotoGateway, WorkRecordPhotoObjectStoreGateway};
+use agrr_domain::work_record::dtos::WorkRecordPhotoUploadInitOutput;
+use agrr_domain::work_record::gateways::{
+    photo_row_to_read, WorkRecordPhotoGateway, WorkRecordPhotoObjectStoreGateway,
+};
 use agrr_domain::work_record::interactors::{
     WorkRecordPhotoDestroyInteractor, WorkRecordPhotoStalePendingCleanupInteractor,
     WorkRecordPhotoUploadCompleteInteractor, WorkRecordPhotoUploadInitInteractor,
@@ -21,7 +26,6 @@ use agrr_domain::work_record::ports::{
     WorkRecordPhotoDestroyOutputPort, WorkRecordPhotoUploadCompleteOutputPort,
     WorkRecordPhotoUploadInitOutputPort,
 };
-use agrr_domain::work_record::dtos::WorkRecordPhotoUploadInitOutput;
 use axum::{
     body::Bytes,
     extract::{Path, State},
@@ -94,11 +98,7 @@ impl WorkRecordPhotoUploadInitOutputPort for InitPresenter {
         self.body = Some(InitOutcome::Success(output));
     }
 
-    fn on_record_invalid(
-        &mut self,
-        errors: BTreeMap<String, Vec<String>>,
-        _: &str,
-    ) {
+    fn on_record_invalid(&mut self, errors: BTreeMap<String, Vec<String>>, _: &str) {
         self.body = Some(InitOutcome::RecordInvalid(errors));
     }
 
@@ -112,11 +112,7 @@ impl WorkRecordPhotoUploadCompleteOutputPort for CompletePresenter {
         self.body = Some(CompleteOutcome::Success(photo));
     }
 
-    fn on_record_invalid(
-        &mut self,
-        errors: BTreeMap<String, Vec<String>>,
-        _: &str,
-    ) {
+    fn on_record_invalid(&mut self, errors: BTreeMap<String, Vec<String>>, _: &str) {
         self.body = Some(CompleteOutcome::RecordInvalid(errors));
     }
 
@@ -130,11 +126,7 @@ impl WorkRecordPhotoDestroyOutputPort for DestroyPresenter {
         self.body = Some(DestroyOutcome::Success);
     }
 
-    fn on_record_invalid(
-        &mut self,
-        errors: BTreeMap<String, Vec<String>>,
-        _: &str,
-    ) {
+    fn on_record_invalid(&mut self, errors: BTreeMap<String, Vec<String>>, _: &str) {
         self.body = Some(DestroyOutcome::RecordInvalid(errors));
     }
 
@@ -258,6 +250,7 @@ async fn upload_init(
     Path((plan_id, record_id)): Path<(i64, i64)>,
     Json(body): Json<PhotoBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    crate::blocking::run_blocking_http_result(move || {
     let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
     let content_type = parse_content_type(&body.photo).ok_or_else(|| {
         record_invalid(BTreeMap::from([(
@@ -308,6 +301,7 @@ async fn upload_init(
         Some(InitOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
         None => Err(internal_error()),
     }
+}).await
 }
 
 async fn upload_content(
@@ -316,54 +310,54 @@ async fn upload_content(
     Path((plan_id, record_id, photo_id)): Path<(i64, i64, i64)>,
     body: Bytes,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
-    if body.len() as i64 > MAX_BYTE_SIZE {
-        return Err(record_invalid(BTreeMap::from([(
-            "byte_size".into(),
-            vec!["plans.work_records.photos.errors.invalid_byte_size".into()],
-        )])));
-    }
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+        if body.len() as i64 > MAX_BYTE_SIZE {
+            return Err(record_invalid(BTreeMap::from([(
+                "byte_size".into(),
+                vec!["plans.work_records.photos.errors.invalid_byte_size".into()],
+            )])));
+        }
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
-    let member_org_ids =
-        member_organization_ids(&scope_gateway, user_id).map_err(|_| internal_error())?;
-    if !agrr_domain::work_record::plan_access_allowed(
-        &plan_gateway,
-        plan_id,
-        user_id,
-        &member_org_ids,
-    ) {
-        return Err(not_found());
-    }
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
+        let member_org_ids =
+            member_organization_ids(&scope_gateway, user_id).map_err(|_| internal_error())?;
+        if !agrr_domain::work_record::plan_access_allowed(
+            &plan_gateway,
+            plan_id,
+            user_id,
+            &member_org_ids,
+        ) {
+            return Err(not_found());
+        }
 
-    let row = photo_gateway
-        .find_for_record(plan_id, record_id, photo_id)
-        .map_err(|_| not_found())?;
-    if row.status != agrr_domain::work_record::gateways::WorkRecordPhotoStatus::Pending {
-        return Err(record_invalid(BTreeMap::from([(
-            "status".into(),
-            vec!["plans.work_records.photos.errors.already_completed".into()],
-        )])));
-    }
+        let row = photo_gateway
+            .find_for_record(plan_id, record_id, photo_id)
+            .map_err(|_| not_found())?;
+        if row.status != agrr_domain::work_record::gateways::WorkRecordPhotoStatus::Pending {
+            return Err(record_invalid(BTreeMap::from([(
+                "status".into(),
+                vec!["plans.work_records.photos.errors.already_completed".into()],
+            )])));
+        }
 
-    let store = photo_store()?;
-    let content_type = row
-        .content_type
-        .as_deref()
-        .unwrap_or("image/jpeg");
-    store
-        .write_object(&row.storage_key, content_type, &body)
-        .map_err(|_| internal_error())?;
+        let store = photo_store()?;
+        let content_type = row.content_type.as_deref().unwrap_or("image/jpeg");
+        store
+            .write_object(&row.storage_key, content_type, &body)
+            .map_err(|_| internal_error())?;
 
-    let clock = SystemClock;
-    photo_gateway
-        .touch_pending_updated_at(plan_id, record_id, photo_id, clock.now())
-        .map_err(|_| not_found())?;
+        let clock = SystemClock;
+        photo_gateway
+            .touch_pending_updated_at(plan_id, record_id, photo_id, clock.now())
+            .map_err(|_| not_found())?;
 
-    Ok(StatusCode::NO_CONTENT)
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 async fn upload_complete(
@@ -372,43 +366,48 @@ async fn upload_complete(
     Path((plan_id, record_id, photo_id)): Path<(i64, i64, i64)>,
     Json(body): Json<PhotoBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
-    let byte_size = parse_byte_size(&body.photo).ok_or_else(|| {
-        record_invalid(BTreeMap::from([(
-            "byte_size".into(),
-            vec!["plans.work_records.photos.errors.invalid_byte_size".into()],
-        )]))
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+        let byte_size = parse_byte_size(&body.photo).ok_or_else(|| {
+            record_invalid(BTreeMap::from([(
+                "byte_size".into(),
+                vec!["plans.work_records.photos.errors.invalid_byte_size".into()],
+            )]))
+        })?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
-    let clock = SystemClock;
-    let store = photo_store()?;
-    let mut presenter = CompletePresenter { body: None };
-    let read_url_builder =
-        |plan: i64, record: i64, photo: i64| photo_content_path(plan, record, photo);
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
+        let clock = SystemClock;
+        let store = photo_store()?;
+        let mut presenter = CompletePresenter { body: None };
+        let read_url_builder =
+            |plan: i64, record: i64, photo: i64| photo_content_path(plan, record, photo);
 
-    let mut interactor = WorkRecordPhotoUploadCompleteInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &photo_gateway,
-        store.as_ref(),
-        &clock,
-        &read_url_builder,
-        &scope_gateway,
-    );
-    interactor
-        .call_rescuing(user_id, plan_id, record_id, photo_id, byte_size)
-        .map_err(|_| internal_error())?;
+        let mut interactor = WorkRecordPhotoUploadCompleteInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &photo_gateway,
+            store.as_ref(),
+            &clock,
+            &read_url_builder,
+            &scope_gateway,
+        );
+        interactor
+            .call_rescuing(user_id, plan_id, record_id, photo_id, byte_size)
+            .map_err(|_| internal_error())?;
 
-    match presenter.body {
-        Some(CompleteOutcome::Success(photo)) => Ok(Json(json!({"photo": photo_to_json(photo)}))),
-        Some(CompleteOutcome::NotFound) => Err(not_found()),
-        Some(CompleteOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(CompleteOutcome::Success(photo)) => {
+                Ok(Json(json!({"photo": photo_to_json(photo)})))
+            }
+            Some(CompleteOutcome::NotFound) => Err(not_found()),
+            Some(CompleteOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn download_content(
@@ -416,46 +415,46 @@ async fn download_content(
     jar: CookieJar,
     Path((plan_id, record_id, photo_id)): Path<(i64, i64, i64)>,
 ) -> Result<(StatusCode, HeaderMap, Vec<u8>), (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
-    let member_org_ids =
-        member_organization_ids(&scope_gateway, user_id).map_err(|_| internal_error())?;
-    if !agrr_domain::work_record::plan_access_allowed(
-        &plan_gateway,
-        plan_id,
-        user_id,
-        &member_org_ids,
-    ) {
-        return Err(not_found());
-    }
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
+        let member_org_ids =
+            member_organization_ids(&scope_gateway, user_id).map_err(|_| internal_error())?;
+        if !agrr_domain::work_record::plan_access_allowed(
+            &plan_gateway,
+            plan_id,
+            user_id,
+            &member_org_ids,
+        ) {
+            return Err(not_found());
+        }
 
-    let row = photo_gateway
-        .find_for_record(plan_id, record_id, photo_id)
-        .map_err(|_| not_found())?;
-    if row.status != agrr_domain::work_record::gateways::WorkRecordPhotoStatus::Ready {
-        return Err(not_found());
-    }
+        let row = photo_gateway
+            .find_for_record(plan_id, record_id, photo_id)
+            .map_err(|_| not_found())?;
+        if row.status != agrr_domain::work_record::gateways::WorkRecordPhotoStatus::Ready {
+            return Err(not_found());
+        }
 
-    let store = photo_store()?;
-    let bytes = store
-        .read_object(&row.storage_key)
-        .map_err(|_| internal_error())?
-        .ok_or_else(|| not_found())?;
+        let store = photo_store()?;
+        let bytes = store
+            .read_object(&row.storage_key)
+            .map_err(|_| internal_error())?
+            .ok_or_else(|| not_found())?;
 
-    let mut headers = HeaderMap::new();
-    let content_type = row
-        .content_type
-        .as_deref()
-        .unwrap_or("image/jpeg");
-    if let Ok(value) = content_type.parse() {
-        headers.insert(axum::http::header::CONTENT_TYPE, value);
-    }
+        let mut headers = HeaderMap::new();
+        let content_type = row.content_type.as_deref().unwrap_or("image/jpeg");
+        if let Ok(value) = content_type.parse() {
+            headers.insert(axum::http::header::CONTENT_TYPE, value);
+        }
 
-    Ok((StatusCode::OK, headers, bytes))
+        Ok((StatusCode::OK, headers, bytes))
+    })
+    .await
 }
 
 async fn destroy_photo(
@@ -463,32 +462,35 @@ async fn destroy_photo(
     jar: CookieJar,
     Path((plan_id, record_id, photo_id)): Path<(i64, i64, i64)>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
-    let store = photo_store()?;
-    let mut presenter = DestroyPresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let photo_gateway = WorkRecordPhotoSqliteGateway::new(pool);
+        let store = photo_store()?;
+        let mut presenter = DestroyPresenter { body: None };
 
-    let mut interactor = WorkRecordPhotoDestroyInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &photo_gateway,
-        store.as_ref(),
-        &scope_gateway,
-    );
-    interactor
-        .call_rescuing(user_id, plan_id, record_id, photo_id)
-        .map_err(|_| internal_error())?;
+        let mut interactor = WorkRecordPhotoDestroyInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &photo_gateway,
+            store.as_ref(),
+            &scope_gateway,
+        );
+        interactor
+            .call_rescuing(user_id, plan_id, record_id, photo_id)
+            .map_err(|_| internal_error())?;
 
-    match presenter.body {
-        Some(DestroyOutcome::Success) => Ok(StatusCode::NO_CONTENT),
-        Some(DestroyOutcome::NotFound) => Err(not_found()),
-        Some(DestroyOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(DestroyOutcome::Success) => Ok(StatusCode::NO_CONTENT),
+            Some(DestroyOutcome::NotFound) => Err(not_found()),
+            Some(DestroyOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 #[cfg(test)]

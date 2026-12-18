@@ -1,8 +1,6 @@
 //! IP-based rate limiting for anonymous `POST /api/v1/contact_messages`.
 
-use agrr_domain::contact_messages::ports::{
-    ContactMessageRateLimiterPort, RateLimitTrackResult,
-};
+use agrr_domain::contact_messages::ports::{ContactMessageRateLimiterPort, RateLimitTrackResult};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

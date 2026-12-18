@@ -60,57 +60,56 @@ async fn show_plan_vs_actual_summary(
     Path(plan_id): Path<i64>,
     Query(params): Query<SummaryParams>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
 
-    let pool = state.sqlite.clone();
-    let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
+        let pool = state.sqlite.clone();
+        let private_read = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
 
-    let mut presenter = SummaryPresenter { body: None };
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
+        let mut presenter = SummaryPresenter { body: None };
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
 
-    let top_n = params.top_n.unwrap_or(0);
-    let mut interactor = PlanVsActualSummaryInteractor::new(
-        &mut presenter,
-        user_id,
-        plan_id,
-        top_n,
-        &private_read,
-        &plan_gateway,
-        &translator,
-        &logger,
-        &user_lookup,
-        &scope_gateway,
-    );
+        let top_n = params.top_n.unwrap_or(0);
+        let mut interactor = PlanVsActualSummaryInteractor::new(
+            &mut presenter,
+            user_id,
+            plan_id,
+            top_n,
+            &private_read,
+            &plan_gateway,
+            &translator,
+            &logger,
+            &user_lookup,
+            &scope_gateway,
+        );
 
-    match interactor.call() {
-        Ok(()) => match presenter.body {
-            Some(SummaryOutcome::Success(summary)) => Ok(Json(summary_to_json_body(summary))),
-            Some(SummaryOutcome::NotFound) | None => Err((
+        match interactor.call() {
+            Ok(()) => match presenter.body {
+                Some(SummaryOutcome::Success(summary)) => Ok(Json(summary_to_json_body(summary))),
+                Some(SummaryOutcome::NotFound) | None => Err((
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(json!({"errors": ["not_found"]})),
+                )),
+            },
+            Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
                 axum::http::StatusCode::NOT_FOUND,
                 Json(json!({"errors": ["not_found"]})),
             )),
-        },
-        Err(err) if err.downcast_ref::<RecordNotFoundError>().is_some() => Err((
-            axum::http::StatusCode::NOT_FOUND,
-            Json(json!({"errors": ["not_found"]})),
-        )),
-        Err(err) => {
-            tracing::error!("plan_vs_actual summary failed: {err}");
-            Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["internal_error"]})),
-            ))
+            Err(err) => {
+                tracing::error!("plan_vs_actual summary failed: {err}");
+                Err((
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["internal_error"]})),
+                ))
+            }
         }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -147,17 +146,11 @@ mod tests {
     fn summary_presenter_on_failure_maps_all_errors_to_not_found() {
         let mut presenter = SummaryPresenter { body: None };
         presenter.on_failure(Error::new("plans.errors.not_found"));
-        assert!(matches!(
-            presenter.body,
-            Some(SummaryOutcome::NotFound)
-        ));
+        assert!(matches!(presenter.body, Some(SummaryOutcome::NotFound)));
 
         let mut presenter = SummaryPresenter { body: None };
         presenter.on_failure(Error::new("forbidden"));
-        assert!(matches!(
-            presenter.body,
-            Some(SummaryOutcome::NotFound)
-        ));
+        assert!(matches!(presenter.body, Some(SummaryOutcome::NotFound)));
     }
 
     #[test]

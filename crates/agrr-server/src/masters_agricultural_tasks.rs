@@ -4,8 +4,6 @@ use crate::adapters::PassthroughTranslator;
 use crate::masters_auth::MastersUserId;
 use crate::state::AppState;
 use agrr_adapters_sqlite::{AgriculturalTaskSqliteGateway, UserLookupSqliteGateway};
-use agrr_domain::shared::dtos::Error;
-use agrr_domain::shared::gateways::UserLookupGateway;
 use agrr_domain::agricultural_task::dtos::{
     AgriculturalTaskCreateInput, AgriculturalTaskDestroyOutput, AgriculturalTaskDetailOutput,
     AgriculturalTaskListInput, AgriculturalTaskUpdateInput,
@@ -13,14 +11,17 @@ use agrr_domain::agricultural_task::dtos::{
 use agrr_domain::agricultural_task::entities::AgriculturalTaskEntity;
 use agrr_domain::agricultural_task::interactors::{
     AgriculturalTaskCreateInteractor, AgriculturalTaskDestroyInteractor,
-    AgriculturalTaskDetailInteractor, AgriculturalTaskListInteractor, AgriculturalTaskUpdateInteractor,
+    AgriculturalTaskDetailInteractor, AgriculturalTaskListInteractor,
+    AgriculturalTaskUpdateInteractor,
 };
 use agrr_domain::agricultural_task::ports::{
     AgriculturalTaskCreateOutputPort, AgriculturalTaskDestroyOutputPort,
     AgriculturalTaskDetailOutputPort, AgriculturalTaskListOutputPort,
     AgriculturalTaskUpdateOutputPort, DestroyFailure, DetailFailure, ListFailure, UpdateFailure,
 };
+use agrr_domain::shared::dtos::Error;
 use agrr_domain::shared::dtos::ReferencableListRow;
+use agrr_domain::shared::gateways::UserLookupGateway;
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -105,30 +106,33 @@ async fn index(
     auth: MastersUserId,
     Query(q): Query<ListQuery>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let pool = state.sqlite.clone();
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let user = user_lookup.find(user_id);
-    let input = AgriculturalTaskListInput::new(user.admin, q.filter.as_deref(), q.q.clone());
-    let out = Arc::new(Mutex::new(None));
-    let gateway = AgriculturalTaskSqliteGateway::new(pool);
-    let mut port = ListPort(out.clone());
-    let mut interactor =
-        AgriculturalTaskListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call(Some(input))
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let pool = state.sqlite.clone();
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let user = user_lookup.find(user_id);
+        let input = AgriculturalTaskListInput::new(user.admin, q.filter.as_deref(), q.q.clone());
+        let out = Arc::new(Mutex::new(None));
+        let gateway = AgriculturalTaskSqliteGateway::new(pool);
+        let mut port = ListPort(out.clone());
+        let mut interactor =
+            AgriculturalTaskListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call(Some(input)).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct DetailPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl AgriculturalTaskDetailOutputPort for DetailPort {
     fn on_success(&mut self, dto: AgriculturalTaskDetailOutput) {
         // Rails `AgriculturalTaskDetailApiPresenter` returns flat task entity JSON.
-        *self.0.lock().unwrap() = Some(Ok((
-            StatusCode::OK,
-            Json(task_json(&dto.task)),
-        )));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(task_json(&dto.task)))));
     }
     fn on_failure(&mut self, failure: DetailFailure) {
         let (status, body) = detail_failure(failure);
@@ -149,18 +153,24 @@ async fn show(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = DetailPort(out.clone());
-    let mut interactor =
-        AgriculturalTaskDetailInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = DetailPort(out.clone());
+        let mut interactor =
+            AgriculturalTaskDetailInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -203,33 +213,39 @@ async fn create(
     auth: MastersUserId,
     Json(payload): Json<TaskRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.agricultural_task;
-    let user_id = auth.0;
-    let mut input = AgriculturalTaskCreateInput::new(body.name.clone().unwrap_or_default());
-    input.description = body.description.clone();
-    input.time_per_sqm = body.time_per_sqm;
-    input.weather_dependency = body.weather_dependency.clone();
-    input.skill_level = body.skill_level.clone();
-    input.region = body.region.clone();
-    input.task_type = body.task_type.clone();
-    input.is_reference = body.is_reference;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = CreatePort(out.clone());
-    let mut interactor = AgriculturalTaskCreateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.agricultural_task;
+        let user_id = auth.0;
+        let mut input = AgriculturalTaskCreateInput::new(body.name.clone().unwrap_or_default());
+        input.description = body.description.clone();
+        input.time_per_sqm = body.time_per_sqm;
+        input.weather_dependency = body.weather_dependency.clone();
+        input.skill_level = body.skill_level.clone();
+        input.region = body.region.clone();
+        input.task_type = body.task_type.clone();
+        input.is_reference = body.is_reference;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = CreatePort(out.clone());
+        let mut interactor = AgriculturalTaskCreateInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct UpdatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
@@ -258,41 +274,49 @@ async fn update(
     Path(id): Path<i64>,
     Json(payload): Json<TaskRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let body = payload.agricultural_task;
-    let user_id = auth.0;
-    let input = AgriculturalTaskUpdateInput {
-        id,
-        name: body.name.clone(),
-        description: body.description.clone(),
-        time_per_sqm: body.time_per_sqm,
-        weather_dependency: body.weather_dependency.clone(),
-        skill_level: body.skill_level.clone(),
-        region: body.region.clone(),
-        task_type: body.task_type.clone(),
-        is_reference: body.is_reference,
-        required_tools: None,
-        selected_crop_ids: None,
-    };
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = UpdatePort(out.clone());
-    let mut interactor = AgriculturalTaskUpdateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let body = payload.agricultural_task;
+        let user_id = auth.0;
+        let input = AgriculturalTaskUpdateInput {
+            id,
+            name: body.name.clone(),
+            description: body.description.clone(),
+            time_per_sqm: body.time_per_sqm,
+            weather_dependency: body.weather_dependency.clone(),
+            skill_level: body.skill_level.clone(),
+            region: body.region.clone(),
+            task_type: body.task_type.clone(),
+            is_reference: body.is_reference,
+            required_tools: None,
+            selected_crop_ids: None,
+        };
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = UpdatePort(out.clone());
+        let mut interactor = AgriculturalTaskUpdateInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
-struct DestroyPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
+struct DestroyPort(
+    Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+);
 impl AgriculturalTaskDestroyOutputPort for DestroyPort {
     fn on_success(&mut self, output: AgriculturalTaskDestroyOutput) {
         *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(output.undo.raw))));
@@ -317,31 +341,37 @@ async fn destroy(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut port = DestroyPort(out.clone());
-    let mut interactor = AgriculturalTaskDestroyInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = AgriculturalTaskSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut port = DestroyPort(out.clone());
+        let mut interactor = AgriculturalTaskDestroyInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use agrr_domain::agricultural_task::ports::{
-        DetailFailure, DestroyFailure, ListFailure, UpdateFailure,
+        DestroyFailure, DetailFailure, ListFailure, UpdateFailure,
     };
     use agrr_domain::shared::dtos::{Error, ReferenceFlagChangeDeniedFailure};
     use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;

@@ -1,7 +1,7 @@
 //! ActionCable subscription authorization — reuses domain policies.
 
-use agrr_domain::cultivation_plan::entities::CultivationPlanEntity;
 use agrr_domain::cultivation_plan::dtos::CultivationPlanRestAuth;
+use agrr_domain::cultivation_plan::entities::CultivationPlanEntity;
 use agrr_domain::cultivation_plan::interactors::rest_plan_access_denied;
 use agrr_domain::cultivation_plan::policies::{
     plan_read_authorization, private_cultivation_plan_access_policy,
@@ -130,13 +130,21 @@ mod tests {
     #[test]
     fn plan_subscription_denies_unknown_channel() {
         let plan = private_plan(1);
-        assert!(plan_subscription_denied("UnknownChannel", &plan, Some(&session(1))));
+        assert!(plan_subscription_denied(
+            "UnknownChannel",
+            &plan,
+            Some(&session(1))
+        ));
     }
 
     #[test]
     fn plans_optimization_channel_denies_without_session() {
         let plan = private_plan(1);
-        assert!(plan_subscription_denied("PlansOptimizationChannel", &plan, None));
+        assert!(plan_subscription_denied(
+            "PlansOptimizationChannel",
+            &plan,
+            None
+        ));
     }
 
     #[test]
@@ -176,14 +184,22 @@ mod tests {
     #[test]
     fn optimization_channel_allows_public_plan_without_session() {
         let plan = public_plan();
-        assert!(!plan_subscription_denied("OptimizationChannel", &plan, None));
+        assert!(!plan_subscription_denied(
+            "OptimizationChannel",
+            &plan,
+            None
+        ));
     }
 
     #[test]
     fn optimization_channel_denies_cross_user_private_plan() {
         let plan = private_plan(1);
         let attacker = session(2);
-        assert!(plan_subscription_denied("OptimizationChannel", &plan, Some(&attacker)));
+        assert!(plan_subscription_denied(
+            "OptimizationChannel",
+            &plan,
+            Some(&attacker)
+        ));
     }
 
     #[test]
@@ -191,14 +207,22 @@ mod tests {
         let mut plan = private_plan(1);
         plan.organization_id = Some(42);
         let org_member = session_with_orgs(2, vec![42]);
-        assert!(plan_subscription_denied("OptimizationChannel", &plan, Some(&org_member)));
+        assert!(plan_subscription_denied(
+            "OptimizationChannel",
+            &plan,
+            Some(&org_member)
+        ));
     }
 
     #[test]
     fn optimization_channel_allows_owner_private_plan() {
         let plan = private_plan(1);
         let owner = session(1);
-        assert!(!plan_subscription_denied("OptimizationChannel", &plan, Some(&owner)));
+        assert!(!plan_subscription_denied(
+            "OptimizationChannel",
+            &plan,
+            Some(&owner)
+        ));
     }
 
     #[test]

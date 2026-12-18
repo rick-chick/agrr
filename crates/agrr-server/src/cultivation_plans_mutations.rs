@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use crate::add_crop_support::{AddCropAdjustResultCollector, AddCropCropResolvePrivate};
 use crate::adapters::{
-    cultivation_plan_optimization_events_adapter, PassthroughTranslator, StderrLogger,
-    SystemClock,
+    cultivation_plan_optimization_events_adapter, PassthroughTranslator, StderrLogger, SystemClock,
 };
+use crate::add_crop_support::{AddCropAdjustResultCollector, AddCropCropResolvePrivate};
 use crate::adjust_weather_prediction::SqliteAdjustWeatherPredictionGateway;
+use crate::plan_allocation_adjust_debug_dump::plan_allocation_adjust_debug_dump;
 use crate::plan_allocation_candidates::PlanAllocationCandidatesService;
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
@@ -24,15 +24,14 @@ use agrr_domain::cultivation_plan::dtos::{
     AddCropAdjustResult, CultivationPlanRestAuth, PlanAllocationAdjustFailure,
     PlanAllocationAdjustInput, PlanAllocationAdjustOutput,
 };
-use crate::plan_allocation_adjust_debug_dump::plan_allocation_adjust_debug_dump;
 use agrr_domain::cultivation_plan::interactors::{
     AddCropInteractor, AddFieldInteractor, PlanAllocationAdjustInteractor, RemoveFieldInteractor,
 };
-use agrr_domain::field_cultivation::interactors::FieldCultivationSyncInteractor;
 use agrr_domain::cultivation_plan::ports::{
     AddCropCropResolveInputPort, AddCropOutputPort, AddFieldOutputPort,
     PlanAllocationAdjustInputPort, PlanAllocationAdjustOutputPort, RemoveFieldOutputPort,
 };
+use agrr_domain::field_cultivation::interactors::FieldCultivationSyncInteractor;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -116,7 +115,9 @@ impl AddCropOutputPort for AddCropPresenter {
     }
 
     fn on_prediction_incomplete(&mut self, technical_details: &str) {
-        self.body = Some(AddCropOutcome::PredictionIncomplete(technical_details.to_string()));
+        self.body = Some(AddCropOutcome::PredictionIncomplete(
+            technical_details.to_string(),
+        ));
     }
 
     fn on_no_candidates(&mut self) {
@@ -195,7 +196,7 @@ pub(crate) fn map_add_crop_outcome(
     }
 }
 
-pub(crate) async fn run_add_crop<R>(
+pub(crate) fn run_add_crop<R>(
     state: &AppState,
     auth: CultivationPlanRestAuth,
     plan_id: i64,
@@ -208,18 +209,14 @@ where
     let pool = state.sqlite.clone();
     let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
     let plan_crop_gateway = CultivationPlanPlanCropSqliteGateway::new(pool.clone());
-    let read_gateway =
-        PlanAllocationAdjustReadSqliteGateway::new(
-            pool.clone(),
-            state.weather_data.clone(),
-            state.predicted_weather.metadata.clone(),
-        );
-    let candidates_agrr = PlanAllocationCandidatesAgrrDaemonGateway::from_env();
-    let candidates_service = PlanAllocationCandidatesService::new(
-        state,
-        &read_gateway,
-        &candidates_agrr,
+    let read_gateway = PlanAllocationAdjustReadSqliteGateway::new(
+        pool.clone(),
+        state.weather_data.clone(),
+        state.predicted_weather.metadata.clone(),
     );
+    let candidates_agrr = PlanAllocationCandidatesAgrrDaemonGateway::from_env();
+    let candidates_service =
+        PlanAllocationCandidatesService::new(state, &read_gateway, &candidates_agrr);
     let adjust_sink = AddCropAdjustResultCollector::new();
     let mut adjust_output = adjust_sink.output_adapter();
     let adjust_gateway = PlanAllocationAdjustAgrrDaemonGateway::from_env();
@@ -310,15 +307,22 @@ async fn add_crop(
     Path(plan_id): Path<i64>,
     Json(body): Json<AddCropBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar)
-        .map_err(|status| (status, Json(json!({"success": false, "errors": ["unauthorized"]}))))?;
-    let pool = state.sqlite.clone();
-    let crop_gateway = CropSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-    let crop_resolve =
-        AddCropCropResolvePrivate::new(&crop_gateway, pool, user_id, &user_lookup);
-    let auth = CultivationPlanRestAuth::private(user_id);
-    run_add_crop(&state, auth, plan_id, body, crop_resolve).await
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(json!({"success": false, "errors": ["unauthorized"]})),
+            )
+        })?;
+        let pool = state.sqlite.clone();
+        let crop_gateway = CropSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+        let crop_resolve =
+            AddCropCropResolvePrivate::new(&crop_gateway, pool, user_id, &user_lookup);
+        let auth = CultivationPlanRestAuth::private(user_id);
+        run_add_crop(&state, auth, plan_id, body, crop_resolve)
+    })
+    .await
 }
 
 fn value_to_string(value: &serde_json::Value) -> String {
@@ -390,7 +394,7 @@ impl AddFieldOutputPort for AddFieldPresenter {
     }
 }
 
-pub(crate) async fn run_add_field(
+pub(crate) fn run_add_field(
     state: &AppState,
     auth: CultivationPlanRestAuth,
     plan_id: i64,
@@ -433,14 +437,20 @@ async fn add_field(
     Path(plan_id): Path<i64>,
     Json(body): Json<AddFieldBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar)
-        .map_err(|status| (status, Json(json!({"success": false, "errors": ["unauthorized"]}))))?;
-    run_add_field(
-        &state,
-        CultivationPlanRestAuth::private(user_id),
-        plan_id,
-        body,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(json!({"success": false, "errors": ["unauthorized"]})),
+            )
+        })?;
+        run_add_field(
+            &state,
+            CultivationPlanRestAuth::private(user_id),
+            plan_id,
+            body,
+        )
+    })
     .await
 }
 
@@ -499,7 +509,7 @@ impl RemoveFieldOutputPort for RemoveFieldPresenter {
     }
 }
 
-pub(crate) async fn run_remove_field(
+pub(crate) fn run_remove_field(
     state: &AppState,
     auth: CultivationPlanRestAuth,
     plan_id: i64,
@@ -519,14 +529,12 @@ pub(crate) async fn run_remove_field(
         &events,
         &logger,
     );
-    interactor
-        .call(&auth, plan_id, field_id)
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"success": false, "errors": [e.to_string()]})),
-            )
-        })?;
+    interactor.call(&auth, plan_id, field_id).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"success": false, "errors": [e.to_string()]})),
+        )
+    })?;
     let outcome = map_remove_field_outcome(presenter.body);
     if outcome.is_ok() {
         crate::task_schedule_generation::enqueue_task_schedule_regen_debounced(state, plan_id);
@@ -539,14 +547,20 @@ async fn remove_field(
     jar: CookieJar,
     Path((plan_id, field_id)): Path<(i64, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar)
-        .map_err(|status| (status, Json(json!({"success": false, "errors": ["unauthorized"]}))))?;
-    run_remove_field(
-        &state,
-        CultivationPlanRestAuth::private(user_id),
-        plan_id,
-        &field_id,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(json!({"success": false, "errors": ["unauthorized"]})),
+            )
+        })?;
+        run_remove_field(
+            &state,
+            CultivationPlanRestAuth::private(user_id),
+            plan_id,
+            &field_id,
+        )
+    })
     .await
 }
 
@@ -659,7 +673,7 @@ fn normalize_moves(moves: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) async fn run_adjust_plan(
+pub(crate) fn run_adjust_plan(
     state: &AppState,
     auth: CultivationPlanRestAuth,
     plan_id: i64,
@@ -669,12 +683,11 @@ pub(crate) async fn run_adjust_plan(
 
     let pool = state.sqlite.clone();
     let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let read_gateway =
-        PlanAllocationAdjustReadSqliteGateway::new(
-            pool.clone(),
-            state.weather_data.clone(),
-            state.predicted_weather.metadata.clone(),
-        );
+    let read_gateway = PlanAllocationAdjustReadSqliteGateway::new(
+        pool.clone(),
+        state.weather_data.clone(),
+        state.predicted_weather.metadata.clone(),
+    );
     let adjust_gateway = PlanAllocationAdjustAgrrDaemonGateway::from_env();
     let weather_prediction_gateway = SqliteAdjustWeatherPredictionGateway::from_state(&state);
     let logger = StderrLogger;
@@ -744,14 +757,20 @@ async fn adjust_plan(
     Path(plan_id): Path<i64>,
     Json(body): Json<AdjustBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar)
-        .map_err(|status| (status, Json(json!({"success": false, "errors": ["unauthorized"]}))))?;
-    run_adjust_plan(
-        &state,
-        CultivationPlanRestAuth::private(user_id),
-        plan_id,
-        body,
-    )
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(json!({"success": false, "errors": ["unauthorized"]})),
+            )
+        })?;
+        run_adjust_plan(
+            &state,
+            CultivationPlanRestAuth::private(user_id),
+            plan_id,
+            body,
+        )
+    })
     .await
 }
 
@@ -826,8 +845,9 @@ mod add_crop_body_tests {
 #[cfg(test)]
 mod plan_mutation_outcome_tests {
     use super::{
-        map_add_crop_outcome, map_add_field_outcome, map_remove_field_outcome, adjust_failure_status,
-        normalize_moves, AddCropOutcome, AddFieldOutcome, RemoveFieldOutcome,
+        adjust_failure_status, map_add_crop_outcome, map_add_field_outcome,
+        map_remove_field_outcome, normalize_moves, AddCropOutcome, AddFieldOutcome,
+        RemoveFieldOutcome,
     };
     use agrr_domain::cultivation_plan::dtos::AddCropAdjustResult;
     use agrr_domain::cultivation_plan::dtos::PlanAllocationAdjustFailure;
@@ -858,7 +878,10 @@ mod plan_mutation_outcome_tests {
         )))
         .expect_err("prediction incomplete must not return success JSON");
         assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(err.1 .0["errors"][0], "plans.errors.prediction_data_incomplete");
+        assert_eq!(
+            err.1 .0["errors"][0],
+            "plans.errors.prediction_data_incomplete"
+        );
         assert_eq!(err.1 .0["technical_details"], "missing gdd");
     }
 

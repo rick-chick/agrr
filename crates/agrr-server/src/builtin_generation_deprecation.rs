@@ -182,7 +182,10 @@ mod tests {
         );
 
         let err = builtin_generation_deprecated_result(
-            Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"errors": ["invalid"]})))),
+            Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": ["invalid"]})),
+            )),
             BuiltinGenerationEndpoint::PestAiUpdate,
         );
         assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -200,7 +203,12 @@ mod tests {
         );
         assert_eq!(created.status(), StatusCode::CREATED);
         assert_eq!(
-            created.headers().get("deprecation").unwrap().to_str().unwrap(),
+            created
+                .headers()
+                .get("deprecation")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             BUILTIN_GENERATION_DEPRECATION_FIELD
         );
     }

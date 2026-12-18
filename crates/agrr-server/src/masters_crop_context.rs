@@ -16,7 +16,7 @@ pub(crate) fn auth_user(auth: MastersUserId) -> i64 {
 }
 
 /// Loads a user-owned non-reference crop for masters nested APIs (404 when missing or not allowed).
-pub(crate) async fn load_user_non_reference_crop(
+pub(crate) fn load_user_non_reference_crop(
     state: &AppState,
     user_id: i64,
     crop_id: i64,
@@ -34,11 +34,18 @@ pub(crate) async fn load_user_non_reference_crop(
         fn on_not_found(&mut self) {}
     }
     let mut port = Port { crop: None };
-    let mut interactor =
-        CropLoadUserNonReferenceForMastersInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call(crop_id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
+    let mut interactor = CropLoadUserNonReferenceForMastersInteractor::new(
+        &mut port,
+        user_id,
+        &gateway,
+        &user_lookup,
+    );
+    interactor.call(crop_id).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"errors": ["internal"]})),
+        )
+    })?;
     match port.crop {
         Some(crop) => Ok(crop),
         None => {
@@ -56,10 +63,7 @@ pub(crate) fn internal_error() -> (StatusCode, Json<Value>) {
 }
 
 fn masters_crop_context_not_found() -> (StatusCode, Value) {
-    (
-        StatusCode::NOT_FOUND,
-        json!({"errors": ["not found"]}),
-    )
+    (StatusCode::NOT_FOUND, json!({"errors": ["not found"]}))
 }
 
 #[cfg(test)]

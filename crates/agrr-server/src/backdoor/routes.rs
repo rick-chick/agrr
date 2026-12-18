@@ -6,12 +6,12 @@ use crate::runtime_env;
 use crate::security_audit_log::{log_backdoor_auth_failure, log_backdoor_operation};
 use crate::state::AppState;
 use agrr_adapters_sqlite::{
-    ApplicationDatabaseClearSqliteGateway, BackdoorCreateUserAttrs, BackdoorDiagnosticsSqliteGateway,
-    BackdoorUpdateUserAttrs,
+    ApplicationDatabaseClearSqliteGateway, BackdoorCreateUserAttrs,
+    BackdoorDiagnosticsSqliteGateway, BackdoorUpdateUserAttrs,
 };
+use agrr_domain::backdoor::dtos::{BackdoorClearDatabaseFailure, BackdoorClearDatabaseOutput};
 use agrr_domain::backdoor::interactors::BackdoorClearDatabaseInteractor;
 use agrr_domain::backdoor::ports::BackdoorClearDatabaseOutputPort;
-use agrr_domain::backdoor::dtos::{BackdoorClearDatabaseFailure, BackdoorClearDatabaseOutput};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -78,10 +78,7 @@ fn db_clear_denied_response() -> (StatusCode, Json<Value>) {
     )
 }
 
-fn backdoor_auth(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), (StatusCode, Json<Value>)> {
+fn backdoor_auth(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
     if !state.backdoor_enabled() {
         log_backdoor_auth_failure("not_enabled");
         return Err((
@@ -122,44 +119,53 @@ async fn status(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    backdoor_auth(&state, &headers)?;
-    let root = std::env::current_dir().unwrap_or_else(|_| ".".into());
-    log_backdoor_operation("status", "success", None);
-    Ok(Json(build_backdoor_status_json(&root)))
+    crate::blocking::run_blocking_http_result(move || {
+        backdoor_auth(&state, &headers)?;
+        let root = std::env::current_dir().unwrap_or_else(|_| ".".into());
+        log_backdoor_operation("status", "success", None);
+        Ok(Json(build_backdoor_status_json(&root)))
+    })
+    .await
 }
 
 async fn health(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    backdoor_auth(&state, &headers)?;
-    log_backdoor_operation("health", "success", None);
-    Ok(Json(json!({
-        "status": "ok",
-        "timestamp": timestamp_json(),
-        "message": "Backdoor API is active"
-    })))
+    crate::blocking::run_blocking_http_result(move || {
+        backdoor_auth(&state, &headers)?;
+        log_backdoor_operation("health", "success", None);
+        Ok(Json(json!({
+            "status": "ok",
+            "timestamp": timestamp_json(),
+            "message": "Backdoor API is active"
+        })))
+    })
+    .await
 }
 
 async fn users(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    backdoor_auth(&state, &headers)?;
-    let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
-    let payload = gw.users_list_payload().map_err(|_| {
-        log_backdoor_operation("users_list", "error", None);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "error": "internal"})),
-        )
-    })?;
-    log_backdoor_operation("users_list", "success", None);
-    Ok(Json(json!({
-        "timestamp": timestamp_json(),
-        "total_users": payload.total_users,
-        "users": payload.users
-    })))
+    crate::blocking::run_blocking_http_result(move || {
+        backdoor_auth(&state, &headers)?;
+        let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
+        let payload = gw.users_list_payload().map_err(|_| {
+            log_backdoor_operation("users_list", "error", None);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "error": "internal"})),
+            )
+        })?;
+        log_backdoor_operation("users_list", "success", None);
+        Ok(Json(json!({
+            "timestamp": timestamp_json(),
+            "total_users": payload.total_users,
+            "users": payload.users
+        })))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -182,51 +188,54 @@ async fn create_user(
     headers: HeaderMap,
     Json(body): Json<UserBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    backdoor_auth(&state, &headers)?;
-    if create_user_requests_admin_grant(body.user.admin)
-        && !runtime_env::backdoor_admin_changes_allowed()
-    {
-        log_backdoor_operation("user_create", "blocked_production_admin", None);
-        return Ok(admin_change_denied_response());
-    }
-    let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
-    let attrs = BackdoorCreateUserAttrs {
-        email: body.user.email,
-        name: body.user.name,
-        google_id: body.user.google_id,
-        avatar_url: body.user.avatar_url,
-        admin: body.user.admin.unwrap_or(false),
-    };
-    match gw.create_user(attrs).map_err(|_| {
-        log_backdoor_operation("user_create", "error", None);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "error": "internal"})),
-        )
-    })? {
-        agrr_adapters_sqlite::BackdoorCreateUserResult::Ok { user } => {
-            log_backdoor_operation("user_create", "success", Some(user.id));
-            Ok((
-                StatusCode::CREATED,
-                Json(json!({
-                    "timestamp": timestamp_json(),
-                    "success": true,
-                    "user": user
-                })),
-            ))
+    crate::blocking::run_blocking_http_result(move || {
+        backdoor_auth(&state, &headers)?;
+        if create_user_requests_admin_grant(body.user.admin)
+            && !runtime_env::backdoor_admin_changes_allowed()
+        {
+            log_backdoor_operation("user_create", "blocked_production_admin", None);
+            return Ok(admin_change_denied_response());
         }
-        agrr_adapters_sqlite::BackdoorCreateUserResult::Invalid { errors } => {
-            log_backdoor_operation("user_create", "invalid", None);
-            Ok((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({
-                    "timestamp": timestamp_json(),
-                    "success": false,
-                    "errors": errors
-                })),
-            ))
+        let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
+        let attrs = BackdoorCreateUserAttrs {
+            email: body.user.email,
+            name: body.user.name,
+            google_id: body.user.google_id,
+            avatar_url: body.user.avatar_url,
+            admin: body.user.admin.unwrap_or(false),
+        };
+        match gw.create_user(attrs).map_err(|_| {
+            log_backdoor_operation("user_create", "error", None);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "error": "internal"})),
+            )
+        })? {
+            agrr_adapters_sqlite::BackdoorCreateUserResult::Ok { user } => {
+                log_backdoor_operation("user_create", "success", Some(user.id));
+                Ok((
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "timestamp": timestamp_json(),
+                        "success": true,
+                        "user": user
+                    })),
+                ))
+            }
+            agrr_adapters_sqlite::BackdoorCreateUserResult::Invalid { errors } => {
+                log_backdoor_operation("user_create", "invalid", None);
+                Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "timestamp": timestamp_json(),
+                        "success": false,
+                        "errors": errors
+                    })),
+                ))
+            }
         }
-    }
+    })
+    .await
 }
 
 async fn update_user(
@@ -235,83 +244,89 @@ async fn update_user(
     Path(id): Path<i64>,
     Json(body): Json<UserBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    backdoor_auth(&state, &headers)?;
-    if update_user_requests_admin_change(body.user.admin)
-        && !runtime_env::backdoor_admin_changes_allowed()
-    {
-        log_backdoor_operation("user_update", "blocked_production_admin", Some(id));
-        return Ok(admin_change_denied_response());
-    }
-    let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
-    let attrs = BackdoorUpdateUserAttrs {
-        email: body.user.email,
-        name: body.user.name,
-        google_id: body.user.google_id,
-        avatar_url: body.user.avatar_url,
-        admin: body.user.admin,
-    };
-    match gw.update_user(id, attrs).map_err(|_| {
-        log_backdoor_operation("user_update", "error", Some(id));
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "error": "internal"})),
-        )
-    })? {
-        agrr_adapters_sqlite::BackdoorUpdateUserResult::Ok { user } => {
-            log_backdoor_operation("user_update", "success", Some(id));
-            Ok((
-                StatusCode::OK,
-                Json(json!({
-                    "timestamp": timestamp_json(),
-                    "success": true,
-                    "user": user
-                })),
-            ))
+    crate::blocking::run_blocking_http_result(move || {
+        backdoor_auth(&state, &headers)?;
+        if update_user_requests_admin_change(body.user.admin)
+            && !runtime_env::backdoor_admin_changes_allowed()
+        {
+            log_backdoor_operation("user_update", "blocked_production_admin", Some(id));
+            return Ok(admin_change_denied_response());
         }
-        agrr_adapters_sqlite::BackdoorUpdateUserResult::NotFound => {
-            log_backdoor_operation("user_update", "not_found", Some(id));
-            Ok((
-                StatusCode::NOT_FOUND,
-                Json(json!({
-                    "timestamp": timestamp_json(),
-                    "success": false,
-                    "error": "User not found"
-                })),
-            ))
+        let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
+        let attrs = BackdoorUpdateUserAttrs {
+            email: body.user.email,
+            name: body.user.name,
+            google_id: body.user.google_id,
+            avatar_url: body.user.avatar_url,
+            admin: body.user.admin,
+        };
+        match gw.update_user(id, attrs).map_err(|_| {
+            log_backdoor_operation("user_update", "error", Some(id));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "error": "internal"})),
+            )
+        })? {
+            agrr_adapters_sqlite::BackdoorUpdateUserResult::Ok { user } => {
+                log_backdoor_operation("user_update", "success", Some(id));
+                Ok((
+                    StatusCode::OK,
+                    Json(json!({
+                        "timestamp": timestamp_json(),
+                        "success": true,
+                        "user": user
+                    })),
+                ))
+            }
+            agrr_adapters_sqlite::BackdoorUpdateUserResult::NotFound => {
+                log_backdoor_operation("user_update", "not_found", Some(id));
+                Ok((
+                    StatusCode::NOT_FOUND,
+                    Json(json!({
+                        "timestamp": timestamp_json(),
+                        "success": false,
+                        "error": "User not found"
+                    })),
+                ))
+            }
+            agrr_adapters_sqlite::BackdoorUpdateUserResult::Invalid { errors } => {
+                log_backdoor_operation("user_update", "invalid", Some(id));
+                Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "timestamp": timestamp_json(),
+                        "success": false,
+                        "errors": errors
+                    })),
+                ))
+            }
         }
-        agrr_adapters_sqlite::BackdoorUpdateUserResult::Invalid { errors } => {
-            log_backdoor_operation("user_update", "invalid", Some(id));
-            Ok((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({
-                    "timestamp": timestamp_json(),
-                    "success": false,
-                    "errors": errors
-                })),
-            ))
-        }
-    }
+    })
+    .await
 }
 
 async fn db_stats(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    backdoor_auth(&state, &headers)?;
-    let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
-    let stats = gw.db_stats_counts().map_err(|_| {
-        log_backdoor_operation("db_stats", "error", None);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"success": false, "error": "internal"})),
-        )
-    })?;
-    log_backdoor_operation("db_stats", "success", None);
-    Ok(Json(json!({
-        "timestamp": timestamp_json(),
-        "stats": stats,
-        "warning": "⚠️ Clearing database will delete ALL data except anonymous users"
-    })))
+    crate::blocking::run_blocking_http_result(move || {
+        backdoor_auth(&state, &headers)?;
+        let gw = BackdoorDiagnosticsSqliteGateway::new(state.sqlite.clone());
+        let stats = gw.db_stats_counts().map_err(|_| {
+            log_backdoor_operation("db_stats", "error", None);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "error": "internal"})),
+            )
+        })?;
+        log_backdoor_operation("db_stats", "success", None);
+        Ok(Json(json!({
+            "timestamp": timestamp_json(),
+            "stats": stats,
+            "warning": "⚠️ Clearing database will delete ALL data except anonymous users"
+        })))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -365,6 +380,7 @@ async fn clear_db(
     headers: HeaderMap,
     Json(body): Json<ClearDbBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    crate::blocking::run_blocking_http_result(move || {
     backdoor_auth(&state, &headers)?;
     if !runtime_env::backdoor_db_clear_allowed() {
         log_backdoor_operation("db_clear", "blocked_production", None);
@@ -412,6 +428,7 @@ async fn clear_db(
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(json!({"success": false, "error": "no response"})),
     ))
+}).await
 }
 
 #[cfg(test)]

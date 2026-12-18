@@ -2,13 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use crate::api_error::single_failure;
 use crate::adapters::SystemClock;
+use crate::api_error::single_failure;
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
-use crate::work_record_photos::load_photos_json_for_records;
 use crate::work_record_climate_snapshot::WorkRecordClimateSnapshotService;
-use agrr_adapters_sqlite::{CultivationPlanSqliteGateway, TaskScheduleItemLookupSqliteGateway, UserOrganizationScopeSqliteGateway, WorkRecordPhotoSqliteGateway, WorkRecordSqliteGateway};
+use crate::work_record_photos::load_photos_json_for_records;
+use agrr_adapters_sqlite::{
+    CultivationPlanSqliteGateway, TaskScheduleItemLookupSqliteGateway,
+    UserOrganizationScopeSqliteGateway, WorkRecordPhotoSqliteGateway, WorkRecordSqliteGateway,
+};
 use agrr_domain::field_cultivation::dtos::{
     FieldCultivationClimateFailure, FieldCultivationClimateFailureReason,
 };
@@ -18,8 +21,8 @@ use agrr_domain::work_record::interactors::{
     WorkRecordUpdateInteractor,
 };
 use agrr_domain::work_record::ports::{
-    DestroyFailure, WorkRecordCreateOutputPort, WorkRecordDestroyOutputPort, WorkRecordListOutputPort,
-    WorkRecordUpdateOutputPort,
+    DestroyFailure, WorkRecordCreateOutputPort, WorkRecordDestroyOutputPort,
+    WorkRecordListOutputPort, WorkRecordUpdateOutputPort,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -341,10 +344,7 @@ fn map_destroy_outcome(
 }
 
 fn stale_conflict() -> (StatusCode, Json<Value>) {
-    (
-        StatusCode::CONFLICT,
-        Json(single_failure("stale_record")),
-    )
+    (StatusCode::CONFLICT, Json(single_failure("stale_record")))
 }
 
 async fn create_work_record(
@@ -353,34 +353,41 @@ async fn create_work_record(
     Path(plan_id): Path<i64>,
     Json(body): Json<WorkRecordBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
-    let item_lookup = TaskScheduleItemLookupSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let climate_snapshot = WorkRecordClimateSnapshotService::from_state(&state);
-    let clock = SystemClock;
-    let mut presenter = CreatePresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
+        let item_lookup = TaskScheduleItemLookupSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let climate_snapshot = WorkRecordClimateSnapshotService::from_state(&state);
+        let clock = SystemClock;
+        let mut presenter = CreatePresenter { body: None };
 
-    let mut interactor = WorkRecordCreateInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &work_record_gateway,
-        &item_lookup,
-        &climate_snapshot,
-        &clock,
-        &scope_gateway,
-    );
-    interactor
-        .call_rescuing(user_id, plan_id, &body.work_record)
-        .map_err(|_| internal_error())?;
+        let mut interactor = WorkRecordCreateInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &work_record_gateway,
+            &item_lookup,
+            &climate_snapshot,
+            &clock,
+            &scope_gateway,
+        );
+        interactor
+            .call_rescuing(user_id, plan_id, &body.work_record)
+            .map_err(|_| internal_error())?;
 
-    map_mutation_outcome(presenter.body, |record| {
-        let photos = vec![];
-        json!({"work_record": work_record_to_json(record, photos)})
-    }, StatusCode::CREATED)
+        map_mutation_outcome(
+            presenter.body,
+            |record| {
+                let photos = vec![];
+                json!({"work_record": work_record_to_json(record, photos)})
+            },
+            StatusCode::CREATED,
+        )
+    })
+    .await
 }
 
 async fn list_work_records(
@@ -389,42 +396,50 @@ async fn list_work_records(
     Path(plan_id): Path<i64>,
     Query(query): Query<QueryParams>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let mut presenter = ListPresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let mut presenter = ListPresenter { body: None };
 
-    let mut interactor =
-        WorkRecordListInteractor::new(&mut presenter, &plan_gateway, &work_record_gateway, &scope_gateway);
-    interactor
-        .call_rescuing(user_id, plan_id, &query)
-        .map_err(|_| internal_error())?;
+        let mut interactor = WorkRecordListInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &work_record_gateway,
+            &scope_gateway,
+        );
+        interactor
+            .call_rescuing(user_id, plan_id, &query)
+            .map_err(|_| internal_error())?;
 
-    match presenter.body {
-        Some(ListOutcome::Success(records)) => {
-            let record_ids: Vec<i64> = records.iter().map(|r| r.id).collect();
-            let photo_gateway = WorkRecordPhotoSqliteGateway::new(state.sqlite.clone());
-            let photos_by_record = load_photos_json_for_records(&photo_gateway, plan_id, &record_ids)
-                .map_err(|_| internal_error())?;
-            let items: Vec<Value> = records
-                .into_iter()
-                .map(|record| {
-                    let photos = photos_by_record
-                        .get(&record.id)
-                        .cloned()
-                        .unwrap_or_default();
-                    work_record_to_json(record, photos)
-                })
-                .collect();
-            Ok(Json(json!({"work_records": items})))
+        match presenter.body {
+            Some(ListOutcome::Success(records)) => {
+                let record_ids: Vec<i64> = records.iter().map(|r| r.id).collect();
+                let photo_gateway = WorkRecordPhotoSqliteGateway::new(state.sqlite.clone());
+                let photos_by_record =
+                    load_photos_json_for_records(&photo_gateway, plan_id, &record_ids)
+                        .map_err(|_| internal_error())?;
+                let items: Vec<Value> = records
+                    .into_iter()
+                    .map(|record| {
+                        let photos = photos_by_record
+                            .get(&record.id)
+                            .cloned()
+                            .unwrap_or_default();
+                        work_record_to_json(record, photos)
+                    })
+                    .collect();
+                Ok(Json(json!({"work_records": items})))
+            }
+            Some(ListOutcome::NotFound) => Err(not_found()),
+            Some(ListOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
+            None => Err(internal_error()),
         }
-        Some(ListOutcome::NotFound) => Err(not_found()),
-        Some(ListOutcome::RecordInvalid(errors)) => Err(record_invalid(errors)),
-        None => Err(internal_error()),
-    }
+    })
+    .await
 }
 
 async fn update_work_record(
@@ -433,41 +448,44 @@ async fn update_work_record(
     Path((plan_id, record_id)): Path<(i64, i64)>,
     Json(body): Json<WorkRecordBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let climate_snapshot = WorkRecordClimateSnapshotService::from_state(&state);
-    let clock = SystemClock;
-    let mut presenter = UpdatePresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let climate_snapshot = WorkRecordClimateSnapshotService::from_state(&state);
+        let clock = SystemClock;
+        let mut presenter = UpdatePresenter { body: None };
 
-    let mut interactor = WorkRecordUpdateInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &work_record_gateway,
-        &climate_snapshot,
-        &clock,
-        &scope_gateway,
-    );
-    interactor
-        .call_rescuing(user_id, plan_id, record_id, &body.work_record)
-        .map_err(|_| internal_error())?;
+        let mut interactor = WorkRecordUpdateInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &work_record_gateway,
+            &climate_snapshot,
+            &clock,
+            &scope_gateway,
+        );
+        interactor
+            .call_rescuing(user_id, plan_id, record_id, &body.work_record)
+            .map_err(|_| internal_error())?;
 
-    map_mutation_outcome(
-        presenter.body,
-        |record| {
-            let photo_gateway = WorkRecordPhotoSqliteGateway::new(state.sqlite.clone());
-            let photos = photos_for_mutation_response(
-                load_photos_json_for_records(&photo_gateway, plan_id, &[record.id]),
-                record.id,
-            );
-            json!({"work_record": work_record_to_json(record, photos)})
-        },
-        StatusCode::OK,
-    )
-    .map(|(_, json)| json)
+        map_mutation_outcome(
+            presenter.body,
+            |record| {
+                let photo_gateway = WorkRecordPhotoSqliteGateway::new(state.sqlite.clone());
+                let photos = photos_for_mutation_response(
+                    load_photos_json_for_records(&photo_gateway, plan_id, &[record.id]),
+                    record.id,
+                );
+                json!({"work_record": work_record_to_json(record, photos)})
+            },
+            StatusCode::OK,
+        )
+        .map(|(_, json)| json)
+    })
+    .await
 }
 
 async fn destroy_work_record(
@@ -476,27 +494,30 @@ async fn destroy_work_record(
     headers: HeaderMap,
     Path((plan_id, record_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|_| unauthorized())?;
 
-    let pool = state.sqlite.clone();
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut presenter = DestroyPresenter { body: None };
+        let pool = state.sqlite.clone();
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let work_record_gateway = WorkRecordSqliteGateway::new(pool.clone());
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut presenter = DestroyPresenter { body: None };
 
-    let mut interactor = WorkRecordDestroyInteractor::new(
-        &mut presenter,
-        &plan_gateway,
-        &work_record_gateway,
-        &translator,
-        &scope_gateway,
-    );
-    interactor
-        .call_rescuing(user_id, plan_id, record_id)
-        .map_err(|_| internal_error())?;
+        let mut interactor = WorkRecordDestroyInteractor::new(
+            &mut presenter,
+            &plan_gateway,
+            &work_record_gateway,
+            &translator,
+            &scope_gateway,
+        );
+        interactor
+            .call_rescuing(user_id, plan_id, record_id)
+            .map_err(|_| internal_error())?;
 
-    map_destroy_outcome(presenter.body)
+        map_destroy_outcome(presenter.body)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -509,15 +530,16 @@ mod tests {
     // Locks docs/spec-defects/06 H9: work record create/update map typed climate failures to errors-array HTTP.
     #[test]
     fn climate_snapshot_unavailable_response_maps_progress_daemon_unavailable_to_503() {
-        let (status, body) = climate_snapshot_unavailable_response(
-            FieldCultivationClimateFailure::new(
+        let (status, body) =
+            climate_snapshot_unavailable_response(FieldCultivationClimateFailure::new(
                 FieldCultivationClimateFailureReason::ProgressDaemonUnavailable,
                 "daemon down",
-            ),
-        );
+            ));
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_progress_daemon_unavailable")
         );
         assert_eq!(
@@ -529,12 +551,10 @@ mod tests {
 
     #[test]
     fn climate_snapshot_unavailable_response_omits_legacy_error_and_message_keys() {
-        let (_, body) = climate_snapshot_unavailable_response(
-            FieldCultivationClimateFailure::new(
-                FieldCultivationClimateFailureReason::CropRequirementIncomplete,
-                "missing stages",
-            ),
-        );
+        let (_, body) = climate_snapshot_unavailable_response(FieldCultivationClimateFailure::new(
+            FieldCultivationClimateFailureReason::CropRequirementIncomplete,
+            "missing stages",
+        ));
         assert!(body.get("error").is_none());
         assert!(body.get("message").is_none());
     }
@@ -546,7 +566,9 @@ mod tests {
             "daemon down",
         );
         let result = map_mutation_outcome(
-            Some(MutationOutcome::<WorkRecordRead>::SnapshotUnavailable(failure)),
+            Some(MutationOutcome::<WorkRecordRead>::SnapshotUnavailable(
+                failure,
+            )),
             |_: WorkRecordRead| json!({"ignored": true}),
             StatusCode::CREATED,
         );
@@ -603,15 +625,16 @@ mod tests {
 
     #[test]
     fn climate_snapshot_unavailable_response_maps_progress_execution_failed_to_500() {
-        let (status, body) = climate_snapshot_unavailable_response(
-            FieldCultivationClimateFailure::new(
+        let (status, body) =
+            climate_snapshot_unavailable_response(FieldCultivationClimateFailure::new(
                 FieldCultivationClimateFailureReason::ProgressExecutionFailed,
                 "agrr failed",
-            ),
-        );
+            ));
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_progress_execution_failed")
         );
         assert_eq!(
@@ -622,15 +645,16 @@ mod tests {
 
     #[test]
     fn climate_snapshot_unavailable_response_maps_crop_requirement_incomplete_to_422() {
-        let (status, body) = climate_snapshot_unavailable_response(
-            FieldCultivationClimateFailure::new(
+        let (status, body) =
+            climate_snapshot_unavailable_response(FieldCultivationClimateFailure::new(
                 FieldCultivationClimateFailureReason::CropRequirementIncomplete,
                 "missing stages",
-            ),
-        );
+            ));
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_crop_requirement_incomplete")
         );
         assert_eq!(
@@ -641,15 +665,16 @@ mod tests {
 
     #[test]
     fn climate_snapshot_unavailable_response_maps_progress_result_invalid_to_500() {
-        let (status, body) = climate_snapshot_unavailable_response(
-            FieldCultivationClimateFailure::new(
+        let (status, body) =
+            climate_snapshot_unavailable_response(FieldCultivationClimateFailure::new(
                 FieldCultivationClimateFailureReason::ProgressResultInvalid,
                 "empty progress records",
-            ),
-        );
+            ));
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_progress_result_invalid")
         );
         assert_eq!(
@@ -799,7 +824,8 @@ mod tests {
 
     #[test]
     fn map_destroy_outcome_maps_missing_presenter_to_internal_error() {
-        let err = map_destroy_outcome(None).expect_err("missing presenter must not return undo JSON");
+        let err =
+            map_destroy_outcome(None).expect_err("missing presenter must not return undo JSON");
         assert_eq!(err.0, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
             err.1

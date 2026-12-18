@@ -5,6 +5,10 @@ use crate::builtin_generation_deprecation::{
     builtin_generation_deprecated_result, builtin_generation_deprecated_status_result,
     BuiltinGenerationEndpoint,
 };
+use crate::fertilize_ai_adapters::{FertilizeCreateForAiAdapter, FertilizeUpdateForAiAdapter};
+use crate::pest_ai_adapters::{
+    AssociateAffectedCropsAdapter, PestCreateForAiAdapter, PestUpdateForAiAdapter,
+};
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
 use agrr_adapters_agrr::{
@@ -15,23 +19,23 @@ use agrr_adapters_sqlite::{
     PersonalOrganizationSqliteGateway, PestSqliteGateway, UserLookupSqliteGateway,
     UserOrganizationScopeSqliteGateway,
 };
-use agrr_domain::crop::dtos::{CropAiCreateFailure, CropAiCreateOutput, HttpStatus as CropHttpStatus};
+use agrr_adapters_sqlite::{CropPestSqliteGateway, PestCropSqliteGateway};
+use agrr_domain::crop::dtos::{
+    CropAiCreateFailure, CropAiCreateOutput, HttpStatus as CropHttpStatus,
+};
 use agrr_domain::crop::interactors::crop_ai_create_interactor::CropAiCreateInteractor;
 use agrr_domain::crop::ports::CropAiCreateOutputPort;
 use agrr_domain::fertilize::dtos::{
     FertilizeAiCreateFailure, FertilizeAiCreateOutput, HttpStatus as FertilizeHttpStatus,
 };
-use crate::fertilize_ai_adapters::{FertilizeCreateForAiAdapter, FertilizeUpdateForAiAdapter};
-use crate::pest_ai_adapters::{
-    AssociateAffectedCropsAdapter, PestCreateForAiAdapter, PestUpdateForAiAdapter,
+use agrr_domain::fertilize::interactors::{
+    FertilizeAiCreateInteractor, FertilizeAiUpdateInteractor,
 };
-use agrr_adapters_sqlite::{CropPestSqliteGateway, PestCropSqliteGateway};
-use agrr_domain::fertilize::interactors::{FertilizeAiCreateInteractor, FertilizeAiUpdateInteractor};
 use agrr_domain::fertilize::ports::FertilizeAiCreateOutputPort;
-use agrr_domain::pest::interactors::PestAiCreateInteractor;
 use agrr_domain::pest::dtos::{
     HttpStatus as PestHttpStatus, PestAiCreateFailure, PestAiCreateOutput,
 };
+use agrr_domain::pest::interactors::PestAiCreateInteractor;
 use agrr_domain::pest::interactors::PestAiUpdateInteractor;
 use agrr_domain::pest::ports::PestAiCreateOutputPort;
 use axum::{
@@ -148,54 +152,60 @@ async fn crop_ai_create(
     jar: CookieJar,
     Json(body): Json<CropAiBody>,
 ) -> Response {
-    let result: Result<Json<Value>, (StatusCode, Json<Value>)> = (|| {
-        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-            (status, Json(json!({"errors": ["unauthorized"]})))
-        })?;
-        let pool = state.sqlite.clone();
-        let user_lookup = UserLookupSqliteGateway::new(pool.clone());
-        let crop_ai_query = CropAiQueryDaemonGateway::from_env();
-        let persistence = CropAiUpsertSqlitePersistence::new(
-            CropSqliteGateway::new(pool.clone()),
-            user_id,
-            UserLookupSqliteGateway::new(pool.clone()),
-            PassthroughTranslator,
-            UserOrganizationScopeSqliteGateway::new(pool.clone()),
-            PersonalOrganizationSqliteGateway::new(pool.clone()),
-        );
-        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-        let translator = PassthroughTranslator;
-        let logger = NoopLogger;
-        let mut presenter = CropAiPresenter {
-            state: state.clone(),
-            response: None,
-        };
-        let mut interactor = CropAiCreateInteractor::new(
-            &mut presenter,
-            user_id,
-            &user_lookup,
-            &translator,
-            &logger,
-            &crop_ai_query,
-            &persistence,
-            &scope_gateway,
-        );
-        interactor
-            .call(body.name.as_deref().unwrap_or(""), body.variety.as_deref())
-            .map_err(|_| {
-                (
+    match crate::blocking::run_blocking_http(move || {
+        let result: Result<Json<Value>, (StatusCode, Json<Value>)> = (|| {
+            let user_id = user_id_from_session(&state, &jar)
+                .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+            let pool = state.sqlite.clone();
+            let user_lookup = UserLookupSqliteGateway::new(pool.clone());
+            let crop_ai_query = CropAiQueryDaemonGateway::from_env();
+            let persistence = CropAiUpsertSqlitePersistence::new(
+                CropSqliteGateway::new(pool.clone()),
+                user_id,
+                UserLookupSqliteGateway::new(pool.clone()),
+                PassthroughTranslator,
+                UserOrganizationScopeSqliteGateway::new(pool.clone()),
+                PersonalOrganizationSqliteGateway::new(pool.clone()),
+            );
+            let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+            let translator = PassthroughTranslator;
+            let logger = NoopLogger;
+            let mut presenter = CropAiPresenter {
+                state: state.clone(),
+                response: None,
+            };
+            let mut interactor = CropAiCreateInteractor::new(
+                &mut presenter,
+                user_id,
+                &user_lookup,
+                &translator,
+                &logger,
+                &crop_ai_query,
+                &persistence,
+                &scope_gateway,
+            );
+            interactor
+                .call(body.name.as_deref().unwrap_or(""), body.variety.as_deref())
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"errors": ["internal"]})),
+                    )
+                })?;
+            presenter.response.unwrap_or_else(|| {
+                Err((
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"errors": ["internal"]})),
-                )
-            })?;
-        presenter.response.unwrap_or_else(|| {
-            Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["no response"]})),
-            ))
-        })
-    })();
-    builtin_generation_deprecated_result(result, BuiltinGenerationEndpoint::CropAiCreate)
+                    Json(json!({"errors": ["no response"]})),
+                ))
+            })
+        })();
+        builtin_generation_deprecated_result(result, BuiltinGenerationEndpoint::CropAiCreate)
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 struct FertilizeAiCreatePresenter {
@@ -235,48 +245,54 @@ async fn fertilize_ai_create(
     jar: CookieJar,
     Json(body): Json<FertilizeAiBody>,
 ) -> Response {
-    let result: Result<Json<Value>, (StatusCode, Json<Value>)> = (|| {
-        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-            (status, Json(json!({"errors": ["unauthorized"]})))
-        })?;
-        let pool = state.sqlite.clone();
-        let gateway = FertilizeSqliteGateway::new(pool.clone());
-        let user_lookup = UserLookupSqliteGateway::new(pool);
-        let ai_query = FertilizeAiQueryDaemonGateway::from_env();
-        let translator = PassthroughTranslator;
-        let logger = NoopLogger;
-        let create_adapter =
-            FertilizeCreateForAiAdapter::new(user_id, &gateway, &user_lookup, &translator);
-        let update_adapter =
-            FertilizeUpdateForAiAdapter::new(user_id, &gateway, &user_lookup, &translator);
-        let mut presenter = FertilizeAiCreatePresenter { response: None };
-        let mut interactor = FertilizeAiCreateInteractor::new(
-            &mut presenter,
-            user_id,
-            &user_lookup,
-            &gateway,
-            &ai_query,
-            &create_adapter,
-            &update_adapter,
-            &logger,
-            &translator,
-        );
-        interactor
-            .call(body.name.as_deref().unwrap_or(""))
-            .map_err(|_| {
-                (
+    match crate::blocking::run_blocking_http(move || {
+        let result: Result<Json<Value>, (StatusCode, Json<Value>)> = (|| {
+            let user_id = user_id_from_session(&state, &jar)
+                .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+            let pool = state.sqlite.clone();
+            let gateway = FertilizeSqliteGateway::new(pool.clone());
+            let user_lookup = UserLookupSqliteGateway::new(pool);
+            let ai_query = FertilizeAiQueryDaemonGateway::from_env();
+            let translator = PassthroughTranslator;
+            let logger = NoopLogger;
+            let create_adapter =
+                FertilizeCreateForAiAdapter::new(user_id, &gateway, &user_lookup, &translator);
+            let update_adapter =
+                FertilizeUpdateForAiAdapter::new(user_id, &gateway, &user_lookup, &translator);
+            let mut presenter = FertilizeAiCreatePresenter { response: None };
+            let mut interactor = FertilizeAiCreateInteractor::new(
+                &mut presenter,
+                user_id,
+                &user_lookup,
+                &gateway,
+                &ai_query,
+                &create_adapter,
+                &update_adapter,
+                &logger,
+                &translator,
+            );
+            interactor
+                .call(body.name.as_deref().unwrap_or(""))
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"errors": ["internal"]})),
+                    )
+                })?;
+            presenter.response.unwrap_or_else(|| {
+                Err((
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"errors": ["internal"]})),
-                )
-            })?;
-        presenter.response.unwrap_or_else(|| {
-            Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["no response"]})),
-            ))
-        })
-    })();
-    builtin_generation_deprecated_result(result, BuiltinGenerationEndpoint::FertilizeAiCreate)
+                    Json(json!({"errors": ["no response"]})),
+                ))
+            })
+        })();
+        builtin_generation_deprecated_result(result, BuiltinGenerationEndpoint::FertilizeAiCreate)
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 async fn fertilize_ai_update(
@@ -285,41 +301,47 @@ async fn fertilize_ai_update(
     Path(id): Path<i64>,
     Json(body): Json<FertilizeAiBody>,
 ) -> Response {
-    let result: Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> = (|| {
-        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-            (status, Json(json!({"errors": ["unauthorized"]})))
-        })?;
-        let pool = state.sqlite.clone();
-        let gateway = FertilizeSqliteGateway::new(pool.clone());
-        let user_lookup = UserLookupSqliteGateway::new(pool);
-        let ai_query = FertilizeAiQueryDaemonGateway::from_env();
-        let translator = PassthroughTranslator;
-        let logger = NoopLogger;
-        let update_adapter =
-            FertilizeUpdateForAiAdapter::new(user_id, &gateway, &user_lookup, &translator);
-        let interactor = FertilizeAiUpdateInteractor::new(
-            user_id,
-            &user_lookup,
-            &gateway,
-            &ai_query,
-            &update_adapter,
-            &logger,
-            &translator,
-        );
-        let envelope = interactor
-            .call(id, body.name.as_deref().unwrap_or(""))
-            .map_err(|_| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"errors": ["internal"]})),
-                )
-            })?;
-        Ok((
-            fertilize_http_status(envelope.status),
-            Json(envelope.body),
-        ))
-    })();
-    builtin_generation_deprecated_status_result(result, BuiltinGenerationEndpoint::FertilizeAiUpdate)
+    match crate::blocking::run_blocking_http(move || {
+        let result: Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> = (|| {
+            let user_id = user_id_from_session(&state, &jar)
+                .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+            let pool = state.sqlite.clone();
+            let gateway = FertilizeSqliteGateway::new(pool.clone());
+            let user_lookup = UserLookupSqliteGateway::new(pool);
+            let ai_query = FertilizeAiQueryDaemonGateway::from_env();
+            let translator = PassthroughTranslator;
+            let logger = NoopLogger;
+            let update_adapter =
+                FertilizeUpdateForAiAdapter::new(user_id, &gateway, &user_lookup, &translator);
+            let interactor = FertilizeAiUpdateInteractor::new(
+                user_id,
+                &user_lookup,
+                &gateway,
+                &ai_query,
+                &update_adapter,
+                &logger,
+                &translator,
+            );
+            let envelope = interactor
+                .call(id, body.name.as_deref().unwrap_or(""))
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"errors": ["internal"]})),
+                    )
+                })?;
+            Ok((fertilize_http_status(envelope.status), Json(envelope.body)))
+        })();
+        builtin_generation_deprecated_status_result(
+            result,
+            BuiltinGenerationEndpoint::FertilizeAiUpdate,
+        )
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 struct PestAiCreatePresenter {
@@ -363,74 +385,78 @@ async fn pest_ai_create(
     jar: CookieJar,
     Json(body): Json<PestAiBody>,
 ) -> Response {
-    let result: Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> = (|| {
-        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-            (status, Json(json!({"errors": ["unauthorized"]})))
-        })?;
-        let pool = state.sqlite.clone();
-        let gateway = PestSqliteGateway::new(pool.clone());
-        let crop_gateway = PestCropSqliteGateway::new(pool.clone());
-        let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
-        let user_lookup = UserLookupSqliteGateway::new(pool);
-        let ai_query = PestAiQueryDaemonGateway::from_env();
-        let translator = PassthroughTranslator;
-        let logger = NoopLogger;
-        let create_adapter = PestCreateForAiAdapter::new(
-            user_id,
-            &gateway,
-            &crop_gateway,
-            &crop_pest_gateway,
-            &user_lookup,
-            &translator,
-        );
-        let update_adapter = PestUpdateForAiAdapter::new(
-            user_id,
-            &gateway,
-            &crop_gateway,
-            &crop_pest_gateway,
-            &user_lookup,
-            &translator,
-            &logger,
-        );
-        let associate = AssociateAffectedCropsAdapter::new(
-            user_id,
-            &user_lookup,
-            &gateway,
-            &crop_gateway,
-            &crop_pest_gateway,
-            &logger,
-        );
-        let mut presenter = PestAiCreatePresenter { response: None };
-        let mut interactor = PestAiCreateInteractor::new(
-            &mut presenter,
-            user_id,
-            &user_lookup,
-            &gateway,
-            &ai_query,
-            &create_adapter,
-            &update_adapter,
-            &associate,
-            &logger,
-            &translator,
-        );
-        interactor
-            .call(body.name.as_deref(), &[])
-            .map_err(|_| {
+    match crate::blocking::run_blocking_http(move || {
+        let result: Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> = (|| {
+            let user_id = user_id_from_session(&state, &jar)
+                .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+            let pool = state.sqlite.clone();
+            let gateway = PestSqliteGateway::new(pool.clone());
+            let crop_gateway = PestCropSqliteGateway::new(pool.clone());
+            let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
+            let user_lookup = UserLookupSqliteGateway::new(pool);
+            let ai_query = PestAiQueryDaemonGateway::from_env();
+            let translator = PassthroughTranslator;
+            let logger = NoopLogger;
+            let create_adapter = PestCreateForAiAdapter::new(
+                user_id,
+                &gateway,
+                &crop_gateway,
+                &crop_pest_gateway,
+                &user_lookup,
+                &translator,
+            );
+            let update_adapter = PestUpdateForAiAdapter::new(
+                user_id,
+                &gateway,
+                &crop_gateway,
+                &crop_pest_gateway,
+                &user_lookup,
+                &translator,
+                &logger,
+            );
+            let associate = AssociateAffectedCropsAdapter::new(
+                user_id,
+                &user_lookup,
+                &gateway,
+                &crop_gateway,
+                &crop_pest_gateway,
+                &logger,
+            );
+            let mut presenter = PestAiCreatePresenter { response: None };
+            let mut interactor = PestAiCreateInteractor::new(
+                &mut presenter,
+                user_id,
+                &user_lookup,
+                &gateway,
+                &ai_query,
+                &create_adapter,
+                &update_adapter,
+                &associate,
+                &logger,
+                &translator,
+            );
+            interactor.call(body.name.as_deref(), &[]).map_err(|_| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({"errors": ["internal"]})),
                 )
             })?;
-        match presenter.response {
-            Some(Ok((status, json))) => Ok((status, json)),
-            Some(Err(e)) => Err(e),
-            None => Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"errors": ["no response"]})),
-            )),
-        }
-    })();
-    builtin_generation_deprecated_status_result(result, BuiltinGenerationEndpoint::PestAiCreate)
+            match presenter.response {
+                Some(Ok((status, json))) => Ok((status, json)),
+                Some(Err(e)) => Err(e),
+                None => Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"errors": ["no response"]})),
+                )),
+            }
+        })();
+        builtin_generation_deprecated_status_result(result, BuiltinGenerationEndpoint::PestAiCreate)
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 async fn pest_ai_update(
@@ -439,45 +465,51 @@ async fn pest_ai_update(
     Path(id): Path<i64>,
     Json(body): Json<PestAiBody>,
 ) -> Response {
-    let result: Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> = (|| {
-        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-            (status, Json(json!({"errors": ["unauthorized"]})))
-        })?;
-        let pool = state.sqlite.clone();
-        let gateway = PestSqliteGateway::new(pool.clone());
-        let crop_gateway = PestCropSqliteGateway::new(pool.clone());
-        let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
-        let user_lookup = UserLookupSqliteGateway::new(pool);
-        let ai_query = PestAiQueryDaemonGateway::from_env();
-        let translator = PassthroughTranslator;
-        let logger = NoopLogger;
-        let update_adapter = PestUpdateForAiAdapter::new(
-            user_id,
-            &gateway,
-            &crop_gateway,
-            &crop_pest_gateway,
-            &user_lookup,
-            &translator,
-            &logger,
-        );
-        let interactor = PestAiUpdateInteractor::new(
-            user_id,
-            &user_lookup,
-            &gateway,
-            &ai_query,
-            &update_adapter,
-            &logger,
-            &translator,
-        );
-        let envelope = interactor
-            .call(id, body.name.as_deref().unwrap_or(""))
-            .map_err(|_| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"errors": ["internal"]})),
-                )
-            })?;
-        Ok((pest_http_status(envelope.status), Json(envelope.body)))
-    })();
-    builtin_generation_deprecated_status_result(result, BuiltinGenerationEndpoint::PestAiUpdate)
+    match crate::blocking::run_blocking_http(move || {
+        let result: Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> = (|| {
+            let user_id = user_id_from_session(&state, &jar)
+                .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))?;
+            let pool = state.sqlite.clone();
+            let gateway = PestSqliteGateway::new(pool.clone());
+            let crop_gateway = PestCropSqliteGateway::new(pool.clone());
+            let crop_pest_gateway = CropPestSqliteGateway::new(pool.clone());
+            let user_lookup = UserLookupSqliteGateway::new(pool);
+            let ai_query = PestAiQueryDaemonGateway::from_env();
+            let translator = PassthroughTranslator;
+            let logger = NoopLogger;
+            let update_adapter = PestUpdateForAiAdapter::new(
+                user_id,
+                &gateway,
+                &crop_gateway,
+                &crop_pest_gateway,
+                &user_lookup,
+                &translator,
+                &logger,
+            );
+            let interactor = PestAiUpdateInteractor::new(
+                user_id,
+                &user_lookup,
+                &gateway,
+                &ai_query,
+                &update_adapter,
+                &logger,
+                &translator,
+            );
+            let envelope = interactor
+                .call(id, body.name.as_deref().unwrap_or(""))
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"errors": ["internal"]})),
+                    )
+                })?;
+            Ok((pest_http_status(envelope.status), Json(envelope.body)))
+        })();
+        builtin_generation_deprecated_status_result(result, BuiltinGenerationEndpoint::PestAiUpdate)
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }

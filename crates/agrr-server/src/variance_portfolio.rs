@@ -12,12 +12,7 @@ use agrr_domain::shared::dtos::Error;
 use agrr_domain::work_record::dtos::VariancePortfolioRow;
 use agrr_domain::work_record::interactors::VariancePortfolioInteractor;
 use agrr_domain::work_record::ports::VariancePortfolioOutputPort;
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::get,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use axum_extra::extract::cookie::CookieJar;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -78,53 +73,50 @@ async fn list_variance_portfolio(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({ "errors": ["unauthorized"] })),
-        )
-    })?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar)
+            .map_err(|status| (status, Json(json!({ "errors": ["unauthorized"] }))))?;
 
-    let pool = state.sqlite.clone();
-    let private_read = CultivationPlanPrivateReadSqliteGateway::new(pool.clone());
-    let private_snapshot = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
-    let variance_learning = PlanVarianceLearningSqliteGateway::new(pool.clone());
-    let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
-    let weather_read = WeatherRescheduleProposalReadSqliteGateway::new(
-        pool.clone(),
-        state.predicted_weather.store.clone(),
-    );
-    let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
+        let pool = state.sqlite.clone();
+        let private_read = CultivationPlanPrivateReadSqliteGateway::new(pool.clone());
+        let private_snapshot = CultivationPlanPrivateSnapshotReadSqliteGateway::new(pool.clone());
+        let variance_learning = PlanVarianceLearningSqliteGateway::new(pool.clone());
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool.clone());
+        let weather_read = WeatherRescheduleProposalReadSqliteGateway::new(
+            pool.clone(),
+            state.predicted_weather.store.clone(),
+        );
+        let scope_gateway = UserOrganizationScopeSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
 
-    let logger = NoopLogger;
-    let mut presenter = ListPresenter { body: None };
-    let mut interactor = VariancePortfolioInteractor::new(
-        &mut presenter,
-        user_id,
-        &private_read,
-        &private_snapshot,
-        &variance_learning,
-        &plan_gateway,
-        &crate::adapters::PassthroughTranslator,
-        &logger,
-        &user_lookup,
-        &scope_gateway,
-        &weather_read,
-    );
+        let logger = NoopLogger;
+        let mut presenter = ListPresenter { body: None };
+        let mut interactor = VariancePortfolioInteractor::new(
+            &mut presenter,
+            user_id,
+            &private_read,
+            &private_snapshot,
+            &variance_learning,
+            &plan_gateway,
+            &crate::adapters::PassthroughTranslator,
+            &logger,
+            &user_lookup,
+            &scope_gateway,
+            &weather_read,
+        );
 
-    interactor
-        .call()
-        .map_err(|_| internal_error())?;
+        interactor.call().map_err(|_| internal_error())?;
 
-    match presenter.body {
-        Some(Ok(rows)) => Ok(Json(json!(rows))),
-        Some(Err((message, status))) => Err((
-            StatusCode::from_u16(status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
-            Json(json!({ "errors": [message]})),
-        )),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(rows)) => Ok(Json(json!(rows))),
+            Some(Err((message, status))) => Err((
+                StatusCode::from_u16(status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
+                Json(json!({ "errors": [message]})),
+            )),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 fn internal_error() -> (StatusCode, Json<Value>) {

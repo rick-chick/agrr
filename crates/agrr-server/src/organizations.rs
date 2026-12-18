@@ -21,10 +21,9 @@ use agrr_domain::organization::interactors::{
 };
 use agrr_domain::organization::ports::{
     CreateFailure, OrganizationCreateOutputPort, OrganizationDeleteOutputPort,
-    OrganizationFindOutputPort, OrganizationListOutputPort,
-    OrganizationMembershipCreateOutputPort, OrganizationMembershipDeleteOutputPort,
-    OrganizationMembershipListOutputPort, OrganizationMembershipUpdateOutputPort,
-    OrganizationUpdateOutputPort, UpdateFailure,
+    OrganizationFindOutputPort, OrganizationListOutputPort, OrganizationMembershipCreateOutputPort,
+    OrganizationMembershipDeleteOutputPort, OrganizationMembershipListOutputPort,
+    OrganizationMembershipUpdateOutputPort, OrganizationUpdateOutputPort, UpdateFailure,
 };
 use agrr_domain::shared::policies::policy_permission_denied::PolicyPermissionDenied;
 use axum::{
@@ -112,25 +111,26 @@ async fn list_organizations(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = ListPresenter { body: None };
-    let mut interactor =
-        OrganizationListInteractor::new(&mut presenter, &gateway, &user_lookup, user_id);
-    interactor.call().map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = ListPresenter { body: None };
+        let mut interactor =
+            OrganizationListInteractor::new(&mut presenter, &gateway, &user_lookup, user_id);
+        interactor.call().map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(organizations)) => Ok(Json(json!(
-            organizations
+        match presenter.body {
+            Some(Ok(organizations)) => Ok(Json(json!(organizations
                 .iter()
                 .map(organization_to_json)
-                .collect::<Vec<_>>()
-        ))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+                .collect::<Vec<_>>()))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn show_organization(
@@ -138,27 +138,30 @@ async fn show_organization(
     jar: CookieJar,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = FindPresenter { body: None };
-    let mut interactor = OrganizationFindInteractor::new(
-        &mut presenter,
-        &gateway,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-    );
-    interactor.call().map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = FindPresenter { body: None };
+        let mut interactor = OrganizationFindInteractor::new(
+            &mut presenter,
+            &gateway,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+        );
+        interactor.call().map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(organization_to_json(&entity))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(organization_to_json(&entity))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn create_organization(
@@ -166,32 +169,32 @@ async fn create_organization(
     jar: CookieJar,
     Json(payload): Json<OrganizationBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let name = payload.organization.name.unwrap_or_default();
-    let slug = payload.organization.slug.unwrap_or_default();
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = CreatePresenter { body: None };
-    let mut interactor = OrganizationCreateInteractor::new(
-        &mut presenter,
-        &gateway,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-    );
-    let input = OrganizationCreateInput {
-        name,
-        slug,
-    };
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let name = payload.organization.name.unwrap_or_default();
+        let slug = payload.organization.slug.unwrap_or_default();
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = CreatePresenter { body: None };
+        let mut interactor = OrganizationCreateInteractor::new(
+            &mut presenter,
+            &gateway,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+        );
+        let input = OrganizationCreateInput { name, slug };
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(organization_to_json(&entity)))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(organization_to_json(&entity)))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn update_organization(
@@ -200,31 +203,34 @@ async fn update_organization(
     Path(id): Path<i64>,
     Json(payload): Json<OrganizationBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = UpdatePresenter { body: None };
-    let mut interactor = OrganizationUpdateInteractor::new(
-        &mut presenter,
-        &gateway,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-    );
-    let input = OrganizationUpdateInput {
-        name: payload.organization.name,
-        slug: payload.organization.slug,
-    };
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = UpdatePresenter { body: None };
+        let mut interactor = OrganizationUpdateInteractor::new(
+            &mut presenter,
+            &gateway,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+        );
+        let input = OrganizationUpdateInput {
+            name: payload.organization.name,
+            slug: payload.organization.slug,
+        };
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(organization_to_json(&entity))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(organization_to_json(&entity))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn delete_organization(
@@ -232,27 +238,30 @@ async fn delete_organization(
     jar: CookieJar,
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = DeletePresenter { body: None };
-    let mut interactor = OrganizationDeleteInteractor::new(
-        &mut presenter,
-        &gateway,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-    );
-    interactor.call().map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = DeletePresenter { body: None };
+        let mut interactor = OrganizationDeleteInteractor::new(
+            &mut presenter,
+            &gateway,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+        );
+        interactor.call().map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(())) => Ok(StatusCode::NO_CONTENT),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(())) => Ok(StatusCode::NO_CONTENT),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn list_memberships(
@@ -260,29 +269,33 @@ async fn list_memberships(
     jar: CookieJar,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = MembershipListPresenter { body: None };
-    let mut interactor = OrganizationMembershipListInteractor::new(
-        &mut presenter,
-        &gateway,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-    );
-    interactor.call().map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = MembershipListPresenter { body: None };
+        let mut interactor = OrganizationMembershipListInteractor::new(
+            &mut presenter,
+            &gateway,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+        );
+        interactor.call().map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(memberships)) => Ok(Json(json!(
-            memberships.iter().map(membership_to_json).collect::<Vec<_>>()
-        ))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(memberships)) => Ok(Json(json!(memberships
+                .iter()
+                .map(membership_to_json)
+                .collect::<Vec<_>>()))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn create_membership(
@@ -291,52 +304,55 @@ async fn create_membership(
     Path(id): Path<i64>,
     Json(payload): Json<MembershipBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let target_user_id = payload.membership.user_id.unwrap_or(0);
-    let role_str = payload.membership.role.unwrap_or_default();
-    if target_user_id <= 0 {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": ["user_id is required"]})),
-        ));
-    }
-    let role = if role_str.trim().is_empty() {
-        OrganizationRole::Member
-    } else {
-        match parse_role(&role_str) {
-            Some(r) => r,
-            None => {
-                return Err((
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({"errors": ["invalid role"]})),
-                ));
-            }
+    crate::blocking::run_blocking_http_result(move || {
+        let target_user_id = payload.membership.user_id.unwrap_or(0);
+        let role_str = payload.membership.role.unwrap_or_default();
+        if target_user_id <= 0 {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": ["user_id is required"]})),
+            ));
         }
-    };
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let gateway = OrganizationSqliteGateway::new(pool.clone());
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = MembershipCreatePresenter { body: None };
-    let mut interactor = OrganizationMembershipCreateInteractor::new(
-        &mut presenter,
-        &gateway,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-    );
-    let input = OrganizationMembershipCreateInput {
-        user_id: target_user_id,
-        role,
-    };
-    interactor.call(input).map_err(internal)?;
+        let role = if role_str.trim().is_empty() {
+            OrganizationRole::Member
+        } else {
+            match parse_role(&role_str) {
+                Some(r) => r,
+                None => {
+                    return Err((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({"errors": ["invalid role"]})),
+                    ));
+                }
+            }
+        };
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let gateway = OrganizationSqliteGateway::new(pool.clone());
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = MembershipCreatePresenter { body: None };
+        let mut interactor = OrganizationMembershipCreateInteractor::new(
+            &mut presenter,
+            &gateway,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+        );
+        let input = OrganizationMembershipCreateInput {
+            user_id: target_user_id,
+            role,
+        };
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(membership_to_json(&entity)))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok((StatusCode::CREATED, Json(membership_to_json(&entity)))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn update_membership(
@@ -345,40 +361,40 @@ async fn update_membership(
     Path((id, target_user_id)): Path<(i64, i64)>,
     Json(payload): Json<MembershipBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let role_str = payload
-        .membership
-        .role
-        .unwrap_or_default();
-    let role = match parse_role(&role_str) {
-        Some(r) => r,
-        None => {
-            return Err((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"errors": ["invalid role"]})),
-            ));
-        }
-    };
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = MembershipUpdatePresenter { body: None };
-    let mut interactor = OrganizationMembershipUpdateInteractor::new(
-        &mut presenter,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-        target_user_id,
-    );
-    let input = OrganizationMembershipUpdateInput { role };
-    interactor.call(input).map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let role_str = payload.membership.role.unwrap_or_default();
+        let role = match parse_role(&role_str) {
+            Some(r) => r,
+            None => {
+                return Err((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"errors": ["invalid role"]})),
+                ));
+            }
+        };
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = MembershipUpdatePresenter { body: None };
+        let mut interactor = OrganizationMembershipUpdateInteractor::new(
+            &mut presenter,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+            target_user_id,
+        );
+        let input = OrganizationMembershipUpdateInput { role };
+        interactor.call(input).map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(entity)) => Ok(Json(membership_to_json(&entity))),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(entity)) => Ok(Json(membership_to_json(&entity))),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 async fn delete_membership(
@@ -386,35 +402,34 @@ async fn delete_membership(
     jar: CookieJar,
     Path((id, target_user_id)): Path<(i64, i64)>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let user_id = session_user_id(&state, &jar)?;
-    let pool = state.sqlite.clone();
-    let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut presenter = MembershipDeletePresenter { body: None };
-    let mut interactor = OrganizationMembershipDeleteInteractor::new(
-        &mut presenter,
-        &membership_gateway,
-        &user_lookup,
-        user_id,
-        id,
-        target_user_id,
-    );
-    interactor.call().map_err(internal)?;
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = session_user_id(&state, &jar)?;
+        let pool = state.sqlite.clone();
+        let membership_gateway = OrganizationMembershipSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut presenter = MembershipDeletePresenter { body: None };
+        let mut interactor = OrganizationMembershipDeleteInteractor::new(
+            &mut presenter,
+            &membership_gateway,
+            &user_lookup,
+            user_id,
+            id,
+            target_user_id,
+        );
+        interactor.call().map_err(internal)?;
 
-    match presenter.body {
-        Some(Ok(())) => Ok(StatusCode::NO_CONTENT),
-        Some(Err((status, body))) => Err((status, Json(body))),
-        None => Err(internal_error()),
-    }
+        match presenter.body {
+            Some(Ok(())) => Ok(StatusCode::NO_CONTENT),
+            Some(Err((status, body))) => Err((status, Json(body))),
+            None => Err(internal_error()),
+        }
+    })
+    .await
 }
 
 fn session_user_id(state: &AppState, jar: &CookieJar) -> Result<i64, (StatusCode, Json<Value>)> {
-    user_id_from_session(state, jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"errors": ["unauthorized"]})),
-        )
-    })
+    user_id_from_session(state, jar)
+        .map_err(|status| (status, Json(json!({"errors": ["unauthorized"]}))))
 }
 
 struct ListPresenter {
@@ -730,10 +745,7 @@ mod tests {
     fn delete_failure_maps_personal_org_forbidden_to_422() {
         let (status, body) = delete_failure(OrganizationDeleteFailure::PersonalOrgForbidden);
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(
-            body["errors"][0],
-            "organizations.personal_delete_forbidden"
-        );
+        assert_eq!(body["errors"][0], "organizations.personal_delete_forbidden");
     }
 
     #[test]
@@ -759,7 +771,10 @@ mod tests {
         let (status, body) =
             membership_create_failure(OrganizationMembershipCreateFailure::AlreadyMember);
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(body["errors"][0], "organizations.memberships.already_member");
+        assert_eq!(
+            body["errors"][0],
+            "organizations.memberships.already_member"
+        );
     }
 
     #[test]
@@ -810,8 +825,7 @@ mod tests {
 
     #[test]
     fn membership_list_failure_maps_not_found_to_404() {
-        let (status, body) =
-            membership_list_failure(OrganizationMembershipListFailure::NotFound);
+        let (status, body) = membership_list_failure(OrganizationMembershipListFailure::NotFound);
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["errors"][0], "organization not found");
     }

@@ -183,7 +183,10 @@ pub fn crop_stage_to_json(stage: &CropStageEntity) -> Value {
 
 /// Nested undo payload for Angular masters delete (farm/crop share the same shape).
 pub fn masters_destroy_undo_json(undo: &Value, toast_message: &str) -> Value {
-    let undo_token = undo.get("undo_token").and_then(|v| v.as_str()).unwrap_or("");
+    let undo_token = undo
+        .get("undo_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let undo_deadline = undo
         .get("expires_at")
         .and_then(|v| v.as_str())
@@ -259,8 +262,14 @@ mod crop_json_tests {
             updated_at: None,
         };
         let json = crop_stage_to_json(&stage);
-        assert!(!json.as_object().unwrap().contains_key("temperature_requirement"));
-        assert!(!json.as_object().unwrap().contains_key("thermal_requirement"));
+        assert!(!json
+            .as_object()
+            .unwrap()
+            .contains_key("temperature_requirement"));
+        assert!(!json
+            .as_object()
+            .unwrap()
+            .contains_key("thermal_requirement"));
     }
 
     #[test]
@@ -305,10 +314,7 @@ mod crop_json_tests {
             updated_at: None,
         };
         let json = crop_stage_to_json(&stage);
-        assert_eq!(
-            json["temperature_requirement"]["base_temperature"],
-            "10.0"
-        );
+        assert_eq!(json["temperature_requirement"]["base_temperature"], "10.0");
         assert_eq!(json["thermal_requirement"]["required_gdd"], "800");
         assert_eq!(json["sunshine_requirement"]["minimum_sunshine_hours"], "6");
         assert_eq!(json["nutrient_requirement"]["region"], "jp");
@@ -395,4 +401,3 @@ mod field_json_tests {
         assert!(json["updated_at"].is_null());
     }
 }
-

@@ -2,6 +2,7 @@
 //!
 //! Single in-flight waiter; additional callers receive the same snapshot as `/api/v1/ready`.
 
+use crate::blocking::BlockingHttpError;
 use agrr_adapters_agrr::{use_agrr_daemon_enabled, AgrrDaemonClient};
 use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde_json::{json, Value};
@@ -69,51 +70,76 @@ impl Drop for WakeupWaitGuard {
     }
 }
 
-fn daemon_running() -> bool {
-    AgrrDaemonClient::from_env().daemon_running()
+async fn daemon_running() -> Result<bool, BlockingHttpError> {
+    crate::blocking::run_blocking_http(|| AgrrDaemonClient::from_env().daemon_running()).await
+}
+
+fn blocking_failure(err: BlockingHttpError) -> axum::response::Response {
+    err.into_response()
 }
 
 /// Poll until daemon accepts connections or `max_wait` elapses (tokio sleep only).
-pub(crate) async fn wait_for_daemon_socket(
+pub(crate) async fn wait_for_daemon_socket<F, Fut>(
     config: WakeupConfig,
-    mut is_running: impl FnMut() -> bool,
-) -> bool {
-    if is_running() {
-        return true;
+    mut is_running: F,
+) -> Result<bool, BlockingHttpError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<bool, BlockingHttpError>>,
+{
+    if is_running().await? {
+        return Ok(true);
     }
     let deadline = Instant::now() + config.max_wait;
     while Instant::now() < deadline {
         tokio::time::sleep(config.poll_interval).await;
-        if is_running() {
-            return true;
+        if is_running().await? {
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
 
-pub async fn api_v1_daemon_wakeup() -> impl IntoResponse {
+pub async fn api_v1_daemon_wakeup() -> axum::response::Response {
     if !use_agrr_daemon_enabled() {
         return readiness_response(true).into_response();
     }
 
-    if daemon_running() {
+    let running = match daemon_running().await {
+        Ok(running) => running,
+        Err(err) => return blocking_failure(err),
+    };
+    if running {
         return readiness_response(true).into_response();
     }
 
     if WAKEUP_WAIT_IN_PROGRESS.load(Ordering::Acquire) {
-        return readiness_response(daemon_running()).into_response();
+        return match daemon_running().await {
+            Ok(running) => readiness_response(running).into_response(),
+            Err(err) => blocking_failure(err),
+        };
     }
 
     let Some(_wait_guard) = WakeupWaitGuard::try_acquire() else {
-        return readiness_response(daemon_running()).into_response();
+        return match daemon_running().await {
+            Ok(running) => readiness_response(running).into_response(),
+            Err(err) => blocking_failure(err),
+        };
     };
 
-    if daemon_running() {
+    let running = match daemon_running().await {
+        Ok(running) => running,
+        Err(err) => return blocking_failure(err),
+    };
+    if running {
         return readiness_response(true).into_response();
     }
 
     let config = WakeupConfig::from_env();
-    let ready = wait_for_daemon_socket(config, || daemon_running()).await;
+    let ready = match wait_for_daemon_socket(config, || daemon_running()).await {
+        Ok(ready) => ready,
+        Err(err) => return blocking_failure(err),
+    };
     readiness_response(ready).into_response()
 }
 
@@ -128,13 +154,12 @@ mod tests {
             max_wait: Duration::from_millis(50),
         };
         let mut calls = 0u32;
-        assert!(
-            wait_for_daemon_socket(config, || {
-                calls += 1;
-                true
-            })
-            .await
-        );
+        assert!(wait_for_daemon_socket(config, || {
+            calls += 1;
+            std::future::ready(Ok(true))
+        })
+        .await
+        .expect("probe"));
         assert_eq!(1, calls);
     }
 
@@ -144,7 +169,11 @@ mod tests {
             poll_interval: Duration::from_millis(5),
             max_wait: Duration::from_millis(25),
         };
-        assert!(!wait_for_daemon_socket(config, || false).await);
+        assert!(
+            !wait_for_daemon_socket(config, || std::future::ready(Ok(false)))
+                .await
+                .expect("probe")
+        );
     }
 
     #[tokio::test]
@@ -155,13 +184,12 @@ mod tests {
         };
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let c = counter.clone();
-        assert!(
-            wait_for_daemon_socket(config, move || {
-                let n = c.fetch_add(1, Ordering::AcqRel);
-                n >= 2
-            })
-            .await
-        );
+        assert!(wait_for_daemon_socket(config, move || {
+            let n = c.fetch_add(1, Ordering::AcqRel);
+            std::future::ready(Ok(n >= 2))
+        })
+        .await
+        .expect("probe"));
     }
 
     #[test]
@@ -183,7 +211,7 @@ mod tests {
         assert!(WakeupWaitGuard::try_acquire().is_none());
 
         let start = Instant::now();
-        let ready = daemon_running();
+        let ready = daemon_running().await.expect("probe");
         let _ = readiness_response(ready);
         let elapsed = start.elapsed();
         assert!(

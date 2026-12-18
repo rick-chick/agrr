@@ -7,13 +7,13 @@ use crate::farm_weather_fetch::run_farm_weather_fetch_block_sync;
 use crate::jobs::JobStep;
 use crate::state::AppState;
 use agrr_adapters_sqlite::SchedulerWeatherFarmListSqliteGateway;
+use agrr_domain::internal_jobs::dtos::SchedulerWeatherUpdateTriggerFailure;
 use agrr_domain::internal_jobs::gateways::{
     EnqueueWeatherUpdateJobsResult, WeatherUpdateJobsEnqueueGateway,
 };
 use agrr_domain::internal_jobs::interactors::SchedulerWeatherBatchEnqueueInteractor;
-use agrr_domain::internal_jobs::ports::SchedulerWeatherFetchSchedulePort;
-use agrr_domain::internal_jobs::dtos::SchedulerWeatherUpdateTriggerFailure;
 use agrr_domain::internal_jobs::interactors::SchedulerWeatherUpdateJobsTriggerInteractor;
+use agrr_domain::internal_jobs::ports::SchedulerWeatherFetchSchedulePort;
 use agrr_domain::internal_jobs::ports::SchedulerWeatherUpdateTriggerOutputPort;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -56,14 +56,17 @@ impl SchedulerWeatherFetchSchedulePort for SchedulerWeatherFetchScheduleAdapter 
         end_date: Date,
         delay_secs: u64,
     ) {
-        self.pending.lock().expect("lock").push(PendingSchedulerFetch {
-            farm_id,
-            latitude,
-            longitude,
-            start_date,
-            end_date,
-            delay_secs,
-        });
+        self.pending
+            .lock()
+            .expect("lock")
+            .push(PendingSchedulerFetch {
+                farm_id,
+                latitude,
+                longitude,
+                start_date,
+                end_date,
+                delay_secs,
+            });
     }
 
     fn flush(&self) {
@@ -85,12 +88,7 @@ impl SchedulerWeatherFetchSchedulePort for SchedulerWeatherFetchScheduleAdapter 
                 Duration::from_secs(delay_secs),
                 move || {
                     run_farm_weather_fetch_block_sync(
-                        &state,
-                        farm_id,
-                        latitude,
-                        longitude,
-                        start_date,
-                        end_date,
+                        &state, farm_id, latitude, longitude, start_date, end_date,
                     );
                     true
                 },
@@ -158,9 +156,7 @@ impl Default for SchedulerWeatherUpdateTriggerApiPresenter {
 
 impl SchedulerWeatherUpdateTriggerOutputPort for SchedulerWeatherUpdateTriggerApiPresenter {
     fn on_success(&mut self) {
-        self.response = Some(
-            (StatusCode::OK, Json(Self::success_json())).into_response(),
-        );
+        self.response = Some((StatusCode::OK, Json(Self::success_json())).into_response());
     }
 
     fn on_failure(&mut self, failure_dto: SchedulerWeatherUpdateTriggerFailure) {
@@ -180,21 +176,18 @@ impl SchedulerWeatherUpdateTriggerOutputPort for SchedulerWeatherUpdateTriggerAp
 pub fn trigger_scheduler_weather_update(state: &AppState) -> Response {
     let gateway = WeatherUpdateJobsEnqueueInProcessGateway::new(state.clone());
     let mut presenter = SchedulerWeatherUpdateTriggerApiPresenter::new();
-    let mut interactor =
-        SchedulerWeatherUpdateJobsTriggerInteractor::new(&mut presenter, &gateway);
+    let mut interactor = SchedulerWeatherUpdateJobsTriggerInteractor::new(&mut presenter, &gateway);
     interactor.call();
-    presenter
-        .response
-        .unwrap_or_else(|| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "success": false,
-                    "errors": ["No response from presenter"],
-                })),
-            )
-                .into_response()
-        })
+    presenter.response.unwrap_or_else(|| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "success": false,
+                "errors": ["No response from presenter"],
+            })),
+        )
+            .into_response()
+    })
 }
 
 #[cfg(test)]

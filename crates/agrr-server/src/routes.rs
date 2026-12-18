@@ -50,29 +50,36 @@ async fn api_v1_health(State(state): State<AppState>) -> Json<serde_json::Value>
 }
 
 /// Readiness probe: when `USE_AGRR_DAEMON=true`, requires agrr daemon socket accept.
-async fn api_v1_ready() -> impl IntoResponse {
-    if use_agrr_daemon_enabled() {
-        let client = AgrrDaemonClient::from_env();
-        if !client.daemon_running() {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({
-                    "status": "daemon_unavailable",
-                    "daemon": { "ready": false }
-                })),
-            )
-                .into_response();
+async fn api_v1_ready() -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        if use_agrr_daemon_enabled() {
+            let client = AgrrDaemonClient::from_env();
+            if !client.daemon_running() {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(serde_json::json!({
+                        "status": "daemon_unavailable",
+                        "daemon": { "ready": false }
+                    })),
+                )
+                    .into_response();
+            }
         }
-    }
 
-    (
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "status": "ok",
-            "daemon": { "ready": true }
-        })),
-    )
-        .into_response()
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "ok",
+                "daemon": { "ready": true }
+            })),
+        )
+            .into_response()
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
+    }
 }
 
 fn extract_scheduler_token(headers: &HeaderMap) -> Option<String> {
@@ -93,32 +100,39 @@ fn extract_scheduler_token(headers: &HeaderMap) -> Option<String> {
 async fn trigger_weather_update(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> impl IntoResponse {
-    if state.scheduler_auth_token.is_empty() {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"errors": ["Authentication not configured"]})),
-        )
-            .into_response();
+) -> axum::response::Response {
+    match crate::blocking::run_blocking_http(move || {
+        if state.scheduler_auth_token.is_empty() {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({"errors": ["Authentication not configured"]})),
+            )
+                .into_response();
+        }
+
+        let Some(provided_token) = extract_scheduler_token(&headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"errors": ["Missing authentication token"]})),
+            )
+                .into_response();
+        };
+
+        if provided_token != state.scheduler_auth_token.as_str() {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({"errors": ["Invalid authentication token"]})),
+            )
+                .into_response();
+        }
+
+        trigger_scheduler_weather_update(&state)
+    })
+    .await
+    {
+        Ok(value) => axum::response::IntoResponse::into_response(value),
+        Err((status, body)) => axum::response::IntoResponse::into_response((status, body)),
     }
-
-    let Some(provided_token) = extract_scheduler_token(&headers) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"errors": ["Missing authentication token"]})),
-        )
-            .into_response();
-    };
-
-    if provided_token != state.scheduler_auth_token.as_str() {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"errors": ["Invalid authentication token"]})),
-        )
-            .into_response();
-    }
-
-    trigger_scheduler_weather_update(&state)
 }
 
 #[cfg(test)]

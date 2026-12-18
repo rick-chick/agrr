@@ -1,9 +1,6 @@
 //! `GET .../field_cultivations/:id/climate_data` — domain interactor wiring.
 
 use crate::adapters::{PassthroughTranslator, StderrLogger, SystemClock};
-use agrr_domain::field_cultivation::dtos::{
-    FieldCultivationClimateFailure, FieldCultivationClimateFailureReason,
-};
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
 use agrr_adapters_agrr::FieldCultivationClimateAgrrGateway;
@@ -13,6 +10,9 @@ use agrr_adapters_sqlite::{
 };
 use agrr_domain::field_cultivation::dtos::{
     FieldCultivationClimateDataInput, FieldCultivationClimateDataOutput,
+};
+use agrr_domain::field_cultivation::dtos::{
+    FieldCultivationClimateFailure, FieldCultivationClimateFailureReason,
 };
 use agrr_domain::field_cultivation::interactors::FieldCultivationClimateDataInteractor;
 use agrr_domain::field_cultivation::ports::{
@@ -52,9 +52,7 @@ impl FieldCultivationClimateDataOutputPort for ClimatePresenter {
     }
 }
 
-fn climate_failure_response(
-    failure: FieldCultivationClimateFailure,
-) -> (StatusCode, Json<Value>) {
+fn climate_failure_response(failure: FieldCultivationClimateFailure) -> (StatusCode, Json<Value>) {
     let (status, error_key, error_code) = match failure.reason {
         FieldCultivationClimateFailureReason::ProgressDaemonUnavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -141,13 +139,16 @@ async fn private_climate_data(
     Path(id): Path<i64>,
     Query(query): Query<ClimateQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let user_id = user_id_from_session(&state, &jar).map_err(|status| {
-        (
-            status,
-            Json(json!({"success": false, "errors": ["unauthorized"]})),
-        )
-    })?;
-    run_climate_data(&state, Some(user_id), id, query).await
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = user_id_from_session(&state, &jar).map_err(|status| {
+            (
+                status,
+                Json(json!({"success": false, "errors": ["unauthorized"]})),
+            )
+        })?;
+        run_climate_data(&state, Some(user_id), id, query)
+    })
+    .await
 }
 
 async fn public_climate_data(
@@ -155,10 +156,11 @@ async fn public_climate_data(
     Path(id): Path<i64>,
     Query(query): Query<ClimateQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    run_climate_data(&state, None, id, query).await
+    crate::blocking::run_blocking_http_result(move || run_climate_data(&state, None, id, query))
+        .await
 }
 
-async fn run_climate_data(
+fn run_climate_data(
     state: &AppState,
     user_id: Option<i64>,
     field_cultivation_id: i64,
@@ -235,7 +237,9 @@ mod tests {
         ));
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_progress_daemon_unavailable")
         );
         assert_eq!(
@@ -253,7 +257,9 @@ mod tests {
         ));
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_crop_requirement_incomplete")
         );
         assert_eq!(
@@ -293,7 +299,9 @@ mod tests {
         ));
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
-            body.get("errors").and_then(|v| v.get(0)).and_then(|v| v.as_str()),
+            body.get("errors")
+                .and_then(|v| v.get(0))
+                .and_then(|v| v.as_str()),
             Some("api.errors.climate_progress_result_invalid")
         );
         assert_eq!(
@@ -345,6 +353,9 @@ mod tests {
             status_for_message("api.errors.climate_progress_unavailable"),
             StatusCode::INTERNAL_SERVER_ERROR
         );
-        assert_eq!(status_for_message("Forbidden"), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            status_for_message("Forbidden"),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 }

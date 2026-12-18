@@ -89,7 +89,10 @@ mod tests {
                 "weather_data_progress": 42
             }),
         );
-        assert_eq!("weather_data_not_ready", body["errors"][0].as_str().unwrap());
+        assert_eq!(
+            "weather_data_not_ready",
+            body["errors"][0].as_str().unwrap()
+        );
         assert_eq!("fetching", body["weather_data_status"].as_str().unwrap());
         assert_eq!(42, body["weather_data_progress"].as_i64().unwrap());
     }

@@ -174,17 +174,7 @@ mod tests {
 
     #[test]
     fn format_step_log_omits_trace_id_when_absent() {
-        let line = format_step_log(
-            "bootstrap",
-            42,
-            100,
-            0,
-            0,
-            0,
-            StepOutcome::Ok,
-            None,
-            None,
-        );
+        let line = format_step_log("bootstrap", 42, 100, 0, 0, 0, StepOutcome::Ok, None, None);
         assert!(!line.contains("trace_id="));
     }
 

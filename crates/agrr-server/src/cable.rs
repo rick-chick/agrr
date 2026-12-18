@@ -2,10 +2,15 @@
 //!
 //! Ruby: `ApplicationCable`, `OptimizationChannel`, `PlansOptimizationChannel`, `FarmChannel`
 
-use crate::cable_subscription_auth::{CableSessionContext, farm_subscription_denied, plan_subscription_denied};
+use crate::cable_subscription_auth::{
+    farm_subscription_denied, plan_subscription_denied, CableSessionContext,
+};
 use crate::session_auth::user_id_from_session;
 use crate::state::AppState;
-use agrr_adapters_sqlite::{CultivationPlanSqliteGateway, FarmSqliteGateway, SqlitePool, UserLookupSqliteGateway, UserOrganizationScopeSqliteGateway};
+use agrr_adapters_sqlite::{
+    CultivationPlanSqliteGateway, FarmSqliteGateway, SqlitePool, UserLookupSqliteGateway,
+    UserOrganizationScopeSqliteGateway,
+};
 use agrr_domain::cultivation_plan::calculators::cultivation_plan_optimization_progress_calculator;
 use agrr_domain::cultivation_plan::dtos::CultivationPlanFieldSnapshot;
 use agrr_domain::cultivation_plan::gateways::{
@@ -16,7 +21,6 @@ use agrr_domain::farm::gateways::FarmGateway;
 use agrr_domain::shared::gateways::UserLookupGateway;
 use agrr_domain::shared::org_scope::member_organization_ids;
 use agrr_domain::shared::ports::FarmRefreshBroadcastPort;
-use axum_extra::extract::cookie::CookieJar;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -26,6 +30,7 @@ use axum::{
     routing::get,
     Router,
 };
+use axum_extra::extract::cookie::CookieJar;
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -118,10 +123,7 @@ impl CableCultivationPlanOptimizationEventsGateway {
         Self { hub, pool }
     }
 
-    fn load_plan_financials(
-        &self,
-        plan_id: i64,
-    ) -> Option<(f64, f64, f64, i64)> {
+    fn load_plan_financials(&self, plan_id: i64) -> Option<(f64, f64, f64, i64)> {
         self.pool
             .with_read(|conn| {
                 let (profit, revenue, cost): (f64, f64, f64) = conn.query_row(
@@ -188,8 +190,9 @@ impl CultivationPlanOptimizationEventsGateway for CableCultivationPlanOptimizati
         plan_id: i64,
         status: &str,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let (total_profit, total_revenue, total_cost, field_cultivations_count) =
-            self.load_plan_financials(plan_id).unwrap_or((0.0, 0.0, 0.0, 0));
+        let (total_profit, total_revenue, total_cost, field_cultivations_count) = self
+            .load_plan_financials(plan_id)
+            .unwrap_or((0.0, 0.0, 0.0, 0));
         let message_key = format!("optimization.messages.{status}");
         self.hub.broadcast_plan_message(
             plan_id,
@@ -338,10 +341,19 @@ async fn transmit_message(socket: &mut WebSocket, identifier: &str, payload: Val
 async fn transmit_plan_snapshot(
     socket: &mut WebSocket,
     identifier: &str,
-    plan_gateway: &CultivationPlanSqliteGateway,
+    pool: SqlitePool,
     plan_id: i64,
 ) -> bool {
-    let Some(payload) = optimization_snapshot_payload(plan_gateway, plan_id) else {
+    let payload = match crate::blocking::run_blocking_http(move || {
+        let plan_gateway = CultivationPlanSqliteGateway::new(pool);
+        optimization_snapshot_payload(&plan_gateway, plan_id)
+    })
+    .await
+    {
+        Ok(payload) => payload,
+        Err(_) => return false,
+    };
+    let Some(payload) = payload else {
         return true;
     };
     transmit_message(socket, identifier, payload).await
@@ -413,33 +425,50 @@ async fn cable_ws(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     jar: CookieJar,
-) -> impl IntoResponse {
+) -> axum::response::Response {
     let hub = state.cable_hub.clone();
-    let session_ctx = resolve_cable_session(&state, &jar);
+    let session_state = state.clone();
+    let session_jar = jar.clone();
+    let session_ctx = match crate::blocking::run_blocking_http(move || {
+        resolve_cable_session(&session_state, &session_jar)
+    })
+    .await
+    {
+        Ok(session_ctx) => session_ctx,
+        Err((status, body)) => return (status, body).into_response(),
+    };
     ws.protocols(["actioncable-v1-json"])
         .on_upgrade(move |socket| handle_socket(socket, hub, state, session_ctx))
+        .into_response()
 }
 
 async fn handle_subscribe(
     socket: &mut WebSocket,
     hub: &Arc<CableHub>,
-    plan_gateway: &CultivationPlanSqliteGateway,
-    farm_gateway: &FarmSqliteGateway,
+    pool: SqlitePool,
     session_ctx: Option<&CableSessionContext>,
     identifier: &str,
     id_json: &Value,
     relay_handles: &mut HashMap<String, JoinHandle<()>>,
     out_tx: &mpsc::UnboundedSender<Message>,
 ) -> bool {
-    let channel = id_json.get("channel").and_then(|c| c.as_str()).unwrap_or("");
+    let channel = id_json
+        .get("channel")
+        .and_then(|c| c.as_str())
+        .unwrap_or("");
     if channel == "FarmChannel" {
         let Some(farm_id) = parse_farm_id_from_identifier(id_json) else {
             reject_subscription(socket, identifier).await;
             return true;
         };
-        let farm = match farm_gateway.find_by_id(farm_id) {
-            Ok(farm) => farm,
-            Err(_) => {
+        let farm = match crate::blocking::run_blocking_http({
+            let pool = pool.clone();
+            move || FarmSqliteGateway::new(pool).find_by_id(farm_id)
+        })
+        .await
+        {
+            Ok(Ok(farm)) => farm,
+            _ => {
                 reject_subscription(socket, identifier).await;
                 return true;
             }
@@ -451,7 +480,17 @@ async fn handle_subscribe(
         if !confirm_subscription(socket, identifier).await {
             return false;
         }
-        if let Some(payload) = farm_snapshot_payload(farm_gateway, farm_id) {
+        let farm_snapshot = crate::blocking::run_blocking_http({
+            let pool = pool.clone();
+            move || {
+                let farm_gateway = FarmSqliteGateway::new(pool);
+                farm_snapshot_payload(&farm_gateway, farm_id)
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(payload) = farm_snapshot {
             if !transmit_message(socket, identifier, payload).await {
                 return false;
             }
@@ -473,9 +512,14 @@ async fn handle_subscribe(
         reject_subscription(socket, identifier).await;
         return true;
     };
-    let plan = match plan_gateway.find_by_id(plan_id) {
-        Ok(plan) => plan,
-        Err(_) => {
+    let plan = match crate::blocking::run_blocking_http({
+        let pool = pool.clone();
+        move || CultivationPlanSqliteGateway::new(pool).find_by_id(plan_id)
+    })
+    .await
+    {
+        Ok(Ok(plan)) => plan,
+        _ => {
             reject_subscription(socket, identifier).await;
             return true;
         }
@@ -487,7 +531,7 @@ async fn handle_subscribe(
     if !confirm_subscription(socket, identifier).await {
         return false;
     }
-    if !transmit_plan_snapshot(socket, identifier, plan_gateway, plan_id).await {
+    if !transmit_plan_snapshot(socket, identifier, pool, plan_id).await {
         return false;
     }
     stop_subscription(relay_handles, identifier);
@@ -515,8 +559,7 @@ async fn handle_socket(
         return;
     }
 
-    let plan_gateway = CultivationPlanSqliteGateway::new(state.sqlite.clone());
-    let farm_gateway = FarmSqliteGateway::new(state.sqlite.clone());
+    let pool = state.sqlite.clone();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
     let mut relay_handles: HashMap<String, JoinHandle<()>> = HashMap::new();
 
@@ -570,8 +613,7 @@ async fn handle_socket(
                         if !handle_subscribe(
                             &mut socket,
                             &hub,
-                            &plan_gateway,
-                            &farm_gateway,
+                            pool.clone(),
                             session_ctx.as_ref(),
                             identifier,
                             &id_json,
@@ -664,10 +706,22 @@ mod cable_snapshot_tests {
 
     #[test]
     fn parse_farm_id_accepts_numeric_json_forms() {
-        assert_eq!(Some(7), parse_farm_id_from_identifier(&json!({ "farm_id": 7 })));
-        assert_eq!(Some(7), parse_farm_id_from_identifier(&json!({ "farm_id": "7" })));
-        assert_eq!(Some(7), parse_farm_id_from_identifier(&json!({ "farm_id": 7.0 })));
-        assert_eq!(None, parse_farm_id_from_identifier(&json!({ "farm_id": "bad" })));
+        assert_eq!(
+            Some(7),
+            parse_farm_id_from_identifier(&json!({ "farm_id": 7 }))
+        );
+        assert_eq!(
+            Some(7),
+            parse_farm_id_from_identifier(&json!({ "farm_id": "7" }))
+        );
+        assert_eq!(
+            Some(7),
+            parse_farm_id_from_identifier(&json!({ "farm_id": 7.0 }))
+        );
+        assert_eq!(
+            None,
+            parse_farm_id_from_identifier(&json!({ "farm_id": "bad" }))
+        );
         assert_eq!(None, parse_farm_id_from_identifier(&json!({})));
     }
 
@@ -800,7 +854,10 @@ mod cable_snapshot_tests {
                 Err(broadcast::error::RecvError::Closed) => panic!("channel closed"),
             }
         };
-        assert!(saw_lagged, "expected lag after 100 messages on capacity-64 channel");
+        assert!(
+            saw_lagged,
+            "expected lag after 100 messages on capacity-64 channel"
+        );
 
         let body = recv_broadcast_payload(&mut rx)
             .await
@@ -833,19 +890,17 @@ mod cable_multi_subscription_tests {
     use futures_util::{SinkExt, StreamExt};
     use std::net::SocketAddr;
     use tokio::net::TcpListener;
-    use tokio_tungstenite::{
-        connect_async,
-        tungstenite::client::IntoClientRequest,
-        tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL,
-        tungstenite::http::HeaderValue,
-        tungstenite::Message as WsMessage,
-        MaybeTlsStream, WebSocketStream,
-    };
     use tokio::net::TcpStream;
+    use tokio_tungstenite::{
+        connect_async, tungstenite::client::IntoClientRequest,
+        tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL, tungstenite::http::HeaderValue,
+        tungstenite::Message as WsMessage, MaybeTlsStream, WebSocketStream,
+    };
 
     type TestCableWs = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-    fn test_pool_with_reference_farm_and_public_plan() -> (SqlitePool, tempfile::NamedTempFile, i64, i64) {
+    fn test_pool_with_reference_farm_and_public_plan(
+    ) -> (SqlitePool, tempfile::NamedTempFile, i64, i64) {
         let file = tempfile::NamedTempFile::new().expect("temp db");
         let path = file.path().to_str().expect("utf8 path");
         let pool = SqlitePool::new(path);
@@ -947,7 +1002,12 @@ mod cable_multi_subscription_tests {
         let welcome = ws.next().await.expect("welcome frame").expect("welcome ok");
         let text = welcome.into_text().expect("welcome text");
         let json: Value = serde_json::from_str(&text).expect("welcome json");
-        assert_eq!("welcome", json.get("type").and_then(|v| v.as_str()).unwrap_or_default());
+        assert_eq!(
+            "welcome",
+            json.get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+        );
     }
 
     async fn send_subscribe(ws: &mut TestCableWs, identifier: Value) {
@@ -978,7 +1038,9 @@ mod cable_multi_subscription_tests {
         let json: Value = serde_json::from_str(&text).expect("json frame");
         assert_eq!(
             expected,
-            json.get("type").and_then(|v| v.as_str()).unwrap_or_default(),
+            json.get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default(),
             "unexpected frame: {text}"
         );
         json
@@ -994,7 +1056,9 @@ mod cable_multi_subscription_tests {
         );
         assert_eq!(
             identifier.to_string(),
-            json.get("identifier").and_then(|v| v.as_str()).unwrap_or_default(),
+            json.get("identifier")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default(),
             "unexpected identifier in frame: {text}"
         );
         json
@@ -1034,7 +1098,10 @@ mod cable_multi_subscription_tests {
         assert_eq!(42, update["message"]["progress"].as_i64().unwrap());
         assert_eq!(
             plan_identifier.to_string(),
-            update.get("identifier").and_then(|v| v.as_str()).unwrap_or_default()
+            update
+                .get("identifier")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
         );
     }
 
@@ -1078,7 +1145,10 @@ mod cable_multi_subscription_tests {
         assert_eq!(77, update["message"]["progress"].as_i64().unwrap());
         assert_eq!(
             plan_identifier.to_string(),
-            update.get("identifier").and_then(|v| v.as_str()).unwrap_or_default()
+            update
+                .get("identifier")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
         );
     }
 
@@ -1109,7 +1179,10 @@ mod cable_multi_subscription_tests {
         );
 
         let update = expect_data_message(&mut ws, &farm_identifier).await;
-        assert_eq!(33, update["message"]["weather_data_progress"].as_i64().unwrap());
+        assert_eq!(
+            33,
+            update["message"]["weather_data_progress"].as_i64().unwrap()
+        );
 
         let next = tokio::time::timeout(std::time::Duration::from_millis(200), ws.next()).await;
         assert!(

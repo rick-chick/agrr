@@ -102,10 +102,7 @@ mod tests {
     #[test]
     fn extract_accepts_whitespace_only_header_as_session() {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            PUBLIC_PLAN_SESSION_HEADER,
-            HeaderValue::from_static("   "),
-        );
+        headers.insert(PUBLIC_PLAN_SESSION_HEADER, HeaderValue::from_static("   "));
         assert_eq!(
             extract_public_plan_session(&headers, &CookieJar::new()).as_deref(),
             Some("   ")

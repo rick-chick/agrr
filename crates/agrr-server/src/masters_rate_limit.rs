@@ -38,10 +38,22 @@ impl MastersRateLimitConfig {
     pub fn from_env() -> Self {
         let test_script = std::env::var("AGRR_TEST_SCRIPT").ok().as_deref() == Some("1");
         Self {
-            read_per_min: env_limit("MASTERS_RATE_LIMIT_READ_PER_MIN", if test_script { 120 } else { 120 }),
-            dry_run_per_min: env_limit("MASTERS_RATE_LIMIT_DRY_RUN_PER_MIN", if test_script { 30 } else { 30 }),
-            write_per_min: env_limit("MASTERS_RATE_LIMIT_WRITE_PER_MIN", if test_script { 60 } else { 60 }),
-            apply_per_min: env_limit("MASTERS_RATE_LIMIT_APPLY_PER_MIN", if test_script { 2 } else { 5 }),
+            read_per_min: env_limit(
+                "MASTERS_RATE_LIMIT_READ_PER_MIN",
+                if test_script { 120 } else { 120 },
+            ),
+            dry_run_per_min: env_limit(
+                "MASTERS_RATE_LIMIT_DRY_RUN_PER_MIN",
+                if test_script { 30 } else { 30 },
+            ),
+            write_per_min: env_limit(
+                "MASTERS_RATE_LIMIT_WRITE_PER_MIN",
+                if test_script { 60 } else { 60 },
+            ),
+            apply_per_min: env_limit(
+                "MASTERS_RATE_LIMIT_APPLY_PER_MIN",
+                if test_script { 2 } else { 5 },
+            ),
         }
     }
 
@@ -160,16 +172,22 @@ pub async fn middleware(State(state): State<AppState>, request: Request, next: N
     };
 
     let (parts, body) = request.into_parts();
+    let headers = parts.headers.clone();
     let jar = CookieJar::from_headers(&parts.headers);
-    match resolve_masters_user_id(&state, &jar, &parts.headers, None) {
-        Ok(user_id) => {
-            if let Err(retry_after) = state.masters_rate_limit.check(user_id, tier) {
-                return rate_limit_response(retry_after);
-            }
-        }
-        Err(_) => {
+    let retry_after = match crate::blocking::run_blocking_http(move || {
+        match resolve_masters_user_id(&state, &jar, &headers, None) {
+            Ok(user_id) => state.masters_rate_limit.check(user_id, tier).err(),
             // Authentication is enforced by handlers; do not rate-limit anonymous probes here.
+            Err(_) => None,
         }
+    })
+    .await
+    {
+        Ok(retry_after) => retry_after,
+        Err((status, body)) => return (status, body).into_response(),
+    };
+    if let Some(retry_after) = retry_after {
+        return rate_limit_response(retry_after);
     }
 
     let request = Request::from_parts(parts, Body::from(body));

@@ -76,7 +76,8 @@ mod tests {
         });
 
         assert!(
-            wait_until(Duration::from_secs(1), || entered_first.load(Ordering::SeqCst)),
+            wait_until(Duration::from_secs(1), || entered_first
+                .load(Ordering::SeqCst)),
             "first holder should enter"
         );
 
@@ -92,12 +93,14 @@ mod tests {
         });
 
         assert!(
-            !wait_until(Duration::from_millis(150), || entered_second.load(Ordering::SeqCst)),
+            !wait_until(Duration::from_millis(150), || entered_second
+                .load(Ordering::SeqCst)),
             "second holder should block until first releases"
         );
         release_first.store(true, Ordering::SeqCst);
         assert!(
-            wait_until(Duration::from_secs(1), || entered_second.load(Ordering::SeqCst)),
+            wait_until(Duration::from_secs(1), || entered_second
+                .load(Ordering::SeqCst)),
             "second holder should enter after first releases"
         );
         handle_first.join().expect("join first");

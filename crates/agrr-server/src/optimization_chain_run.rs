@@ -7,21 +7,21 @@ use agrr_adapters_agrr::WeatherDaemonGateway;
 use agrr_adapters_sqlite::{
     CultivationPlanSqliteGateway, WeatherDataFarmSqliteGateway, WeatherDataGatewayBundle,
 };
+use agrr_domain::cultivation_plan::dtos::CultivationPlanPhaseName;
 use agrr_domain::cultivation_plan::gateways::CultivationPlanGateway;
 use agrr_domain::cultivation_plan::optimization_completion;
 use agrr_domain::cultivation_plan::policies::cultivation_plan_optimization_complete_policy;
-use agrr_domain::cultivation_plan::dtos::CultivationPlanPhaseName;
 use agrr_domain::shared::ports::ClockPort;
-use agrr_domain::weather_data::gateways::WeatherDataGateway;
 use agrr_domain::weather_data::dtos::FetchWeatherDataPerformInput;
+use agrr_domain::weather_data::gateways::WeatherDataGateway;
 use agrr_domain::weather_data::interactors::FetchWeatherDataPerformInteractor;
 use agrr_domain::weather_data::interactors::WeatherPredictionInteractor;
+use agrr_domain::weather_data::ports::WeatherPredictionAnchorsPort;
 use agrr_domain::weather_data::ports::{
     FetchWeatherAdvancePhasePort, FetchWeatherDataJobPresenterPort, FetchWeatherPhase,
     RecordFarmWeatherBlockCompletedPort,
 };
 use agrr_domain::weather_data::OptimizationJobChainWeatherComputation;
-use agrr_domain::weather_data::ports::WeatherPredictionAnchorsPort;
 use std::sync::{Arc, OnceLock};
 use time::{Date, OffsetDateTime};
 use tracing::{error, warn};
@@ -174,9 +174,7 @@ pub fn run_bootstrap_step_sync(
     }
 
     let _ = slot.set(result);
-    slot.get()
-        .map(|outcome| outcome.is_ok())
-        .unwrap_or(false)
+    slot.get().map(|outcome| outcome.is_ok()).unwrap_or(false)
 }
 
 fn chain_context_from_snapshot(snap: &ChainPlanSnapshot) -> ChainContext {
@@ -194,8 +192,9 @@ fn load_chain_plan_snapshot(
     weather_data: &dyn WeatherDataGateway,
     plan_id: i64,
 ) -> Result<Option<ChainPlanSnapshot>, String> {
-    let base = pool.with_read(|conn| {
-        let row: Result<(i64, f64, f64, Option<i64>, i64), _> = conn.query_row(
+    let base = pool
+        .with_read(|conn| {
+            let row: Result<(i64, f64, f64, Option<i64>, i64), _> = conn.query_row(
             "SELECT cp.farm_id, f.latitude, f.longitude, f.weather_location_id, f.is_reference \
              FROM cultivation_plans cp \
              INNER JOIN farms f ON f.id = cp.farm_id \
@@ -211,28 +210,26 @@ fn load_chain_plan_snapshot(
                 ))
             },
         );
-        let Ok((farm_id, latitude, longitude, weather_location_id, is_reference)) = row else {
-            return Ok(None);
-        };
+            let Ok((farm_id, latitude, longitude, weather_location_id, is_reference)) = row else {
+                return Ok(None);
+            };
 
-        Ok(Some((
-            farm_id,
-            latitude,
-            longitude,
-            weather_location_id,
-            is_reference != 0,
-        )))
-    })
-    .map_err(|e| e.to_string())?;
+            Ok(Some((
+                farm_id,
+                latitude,
+                longitude,
+                weather_location_id,
+                is_reference != 0,
+            )))
+        })
+        .map_err(|e| e.to_string())?;
 
     let Some(base) = base else {
         return Ok(None);
     };
 
     let latest_weather_date = match base.3 {
-        Some(wl_id) => weather_data
-            .latest_date(wl_id)
-            .map_err(|e| e.to_string())?,
+        Some(wl_id) => weather_data.latest_date(wl_id).map_err(|e| e.to_string())?,
         None => None,
     };
 
@@ -447,7 +444,9 @@ pub fn run_plan_finalize_step(
 
     let gateway = CultivationPlanSqliteGateway::new(pool.clone());
     let plan = gateway.find_by_id(plan_id).map_err(|e| e.to_string())?;
-    let field_cultivations = gateway.list_by_plan_id(plan_id).map_err(|e| e.to_string())?;
+    let field_cultivations = gateway
+        .list_by_plan_id(plan_id)
+        .map_err(|e| e.to_string())?;
     let statuses: Vec<String> = field_cultivations
         .iter()
         .filter_map(|fc| fc.status.clone())
@@ -474,7 +473,9 @@ pub fn run_plan_finalize_step(
             CultivationPlanPhaseName::PhaseFailed,
             Some("optimizing"),
         );
-        return Err("optimization chain: cannot finalize without completed field cultivations".into());
+        return Err(
+            "optimization chain: cannot finalize without completed field cultivations".into(),
+        );
     }
 
     optimization_completion::apply(&gateway, plan_id).map_err(|e| e.to_string())?;
@@ -593,7 +594,10 @@ mod tests {
         let db = test_pool_with_optimizing_plan(1);
         db.pool
             .with_write(|conn| {
-                conn.execute("UPDATE cultivation_plans SET status = NULL WHERE id = 1", [])?;
+                conn.execute(
+                    "UPDATE cultivation_plans SET status = NULL WHERE id = 1",
+                    [],
+                )?;
                 Ok(())
             })
             .expect("clear status");
@@ -627,10 +631,7 @@ mod tests {
         let hub = CableHub::default();
         let err = run_plan_finalize_step(&state, 1, "PlansOptimizationChannel", &hub)
             .expect_err("incomplete cultivations must block finalize");
-        assert!(
-            err.contains("cannot finalize"),
-            "unexpected error: {err}"
-        );
+        assert!(err.contains("cannot finalize"), "unexpected error: {err}");
         assert_eq!(
             plan_optimization_phase(&state.sqlite, 1).as_deref(),
             Some("failed"),
@@ -680,11 +681,11 @@ mod tests {
                 Ok(7000)
             }
             fn earliest_date(&self, _: i64) -> Result<Option<Date>, WeatherDataStorageError> {
-                Ok(Some(date!(2020-01-01)))
+                Ok(Some(date!(2020 - 01 - 01)))
             }
             fn latest_date(&self, _: i64) -> Result<Option<Date>, WeatherDataStorageError> {
                 self.latest_date_calls.fetch_add(1, Ordering::SeqCst);
-                Ok(Some(date!(2026-12-01)))
+                Ok(Some(date!(2026 - 12 - 01)))
             }
             fn upsert_weather_data(
                 &self,
@@ -702,7 +703,8 @@ mod tests {
                 _: f64,
                 _: Option<f64>,
                 _: Option<&str>,
-            ) -> Result<WeatherLocationRecord, Box<dyn std::error::Error + Send + Sync>> {
+            ) -> Result<WeatherLocationRecord, Box<dyn std::error::Error + Send + Sync>>
+            {
                 Err("unused".into())
             }
         }
@@ -737,4 +739,3 @@ mod tests {
         assert_eq!(historical_calls.load(Ordering::SeqCst), 1);
     }
 }
-

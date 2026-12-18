@@ -145,8 +145,7 @@ pub fn allowed_return_to(url: &str) -> bool {
     if frontend_origins().contains(&origin) {
         return true;
     }
-    uri.host_str()
-        .is_some_and(host_matches_allowed_hosts)
+    uri.host_str().is_some_and(host_matches_allowed_hosts)
 }
 
 fn frontend_origins() -> Vec<String> {
@@ -250,8 +249,8 @@ pub(crate) mod oauth_env_test_lock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::oauth_env_test_lock::env_test_lock;
+    use super::*;
 
     #[test]
     fn google_oauth_configured_rejects_empty_and_placeholders() {
@@ -348,7 +347,10 @@ mod tests {
     #[test]
     fn frontend_url_env_guards_return_to() {
         let _guard = env_test_lock();
-        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200,http://localhost:4200");
+        std::env::set_var(
+            "FRONTEND_URL",
+            "http://127.0.0.1:4200,http://localhost:4200",
+        );
         assert_eq!(default_frontend_home(), "http://127.0.0.1:4200/");
 
         std::env::set_var("FRONTEND_URL", "http://localhost:4200");
@@ -372,7 +374,10 @@ mod tests {
     #[test]
     fn google_oauth_redirect_uri_from_frontend_url() {
         let _guard = env_test_lock();
-        std::env::set_var("FRONTEND_URL", "http://127.0.0.1:4200,http://localhost:4200");
+        std::env::set_var(
+            "FRONTEND_URL",
+            "http://127.0.0.1:4200,http://localhost:4200",
+        );
         std::env::remove_var("GOOGLE_OAUTH_REDIRECT_URI");
         assert_eq!(
             google_oauth_redirect_uri(),
@@ -384,10 +389,7 @@ mod tests {
     #[test]
     fn normalize_oauth_return_to_hub_for_auth_paths() {
         let out = normalize_oauth_return_to("https://agrr.net/plans?tab=1");
-        assert_eq!(
-            out,
-            "https://agrr.net/?_post_login=%2Fplans%3Ftab%3D1"
-        );
+        assert_eq!(out, "https://agrr.net/?_post_login=%2Fplans%3Ftab%3D1");
     }
 
     #[test]
@@ -503,7 +505,9 @@ mod tests {
     #[test]
     fn allowed_return_to_rejects_non_http_schemes() {
         assert!(!allowed_return_to("javascript:alert(1)"));
-        assert!(!allowed_return_to("data:text/html,<script>alert(1)</script>"));
+        assert!(!allowed_return_to(
+            "data:text/html,<script>alert(1)</script>"
+        ));
     }
 
     #[test]

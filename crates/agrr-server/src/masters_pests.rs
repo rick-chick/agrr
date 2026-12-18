@@ -91,38 +91,37 @@ fn list_failure(failure: ListFailure) -> (StatusCode, Value) {
     let msg = match failure {
         ListFailure::Error(e) => e.message,
     };
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"errors": [msg]}),
-    )
+    (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [msg]}))
 }
 
 async fn index(
     State(state): State<AppState>,
     auth: MastersUserId,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let mut port = ListPort(out.clone());
-    let mut interactor =
-        PestListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
-    interactor
-        .call()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let mut port = ListPort(out.clone());
+        let mut interactor = PestListInteractor::new(&mut port, user_id, &gateway, &user_lookup);
+        interactor.call().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 struct DetailPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl PestDetailOutputPort for DetailPort {
     fn on_success(&mut self, output: agrr_domain::pest::dtos::PestDetailOutput) {
         // Rails `PestDetailApiPresenter` returns a flat pest entity (Angular `PestApiGateway.show`).
-        *self.0.lock().unwrap() = Some(Ok((
-            StatusCode::OK,
-            Json(pest_entity_json(&output.pest)),
-        )));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(pest_entity_json(&output.pest)))));
     }
     fn on_failure(&mut self, failure: DetailFailure) {
         let (status, body) = detail_failure(failure);
@@ -143,24 +142,25 @@ async fn show(
     auth: MastersUserId,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = DetailPort(out.clone());
-    let mut interactor = PestDetailInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = DetailPort(out.clone());
+        let mut interactor =
+            PestDetailInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -183,10 +183,7 @@ struct PestAttrs {
 struct CreatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl PestCreateOutputPort for CreatePort {
     fn on_success(&mut self, entity: PestEntity) {
-        *self.0.lock().unwrap() = Some(Ok((
-            StatusCode::CREATED,
-            Json(pest_entity_json(&entity)),
-        )));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::CREATED, Json(pest_entity_json(&entity)))));
     }
     fn on_failure(&mut self, failure: CreateFailure) {
         let (status, body) = create_failure(failure);
@@ -198,10 +195,7 @@ fn create_failure(failure: CreateFailure) -> (StatusCode, Value) {
     let msg = match failure {
         CreateFailure::Error(e) => e.message,
     };
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"errors": [msg]}),
-    )
+    (StatusCode::UNPROCESSABLE_ENTITY, json!({"errors": [msg]}))
 }
 
 async fn create(
@@ -209,55 +203,60 @@ async fn create(
     auth: MastersUserId,
     Json(payload): Json<PestBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    if payload.pest.name.as_deref().unwrap_or("").trim().is_empty() {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"errors": ["name is required"]})),
-        ));
-    }
-    let user_id = auth.0;
-    let mut input = PestCreateInput::new(payload.pest.name.clone().unwrap());
-    input.name_scientific = payload.pest.name_scientific.clone();
-    input.family = payload.pest.family.clone();
-    input.order = payload.pest.order.clone();
-    input.description = payload.pest.description.clone();
-    input.occurrence_season = payload.pest.occurrence_season.clone();
-    input.region = payload.pest.region.clone();
-    input.is_reference = payload.pest.is_reference;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PestSqliteGateway::new(pool.clone());
-    let crop_gw = agrr_adapters_sqlite::PestCropSqliteGateway::new(pool.clone());
-    let crop_pest_gw = agrr_adapters_sqlite::CropPestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = PassthroughTranslator;
-    let mut port = CreatePort(out.clone());
-    let mut interactor = PestCreateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &crop_gw,
-        &crop_pest_gw,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    match take_response(&out) {
-        Ok((status, body)) => {
-            maybe_log_pest_reference_master_change(user_id, &body, "create");
-            Ok((status, body))
+    crate::blocking::run_blocking_http_result(move || {
+        if payload.pest.name.as_deref().unwrap_or("").trim().is_empty() {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"errors": ["name is required"]})),
+            ));
         }
-        Err(e) => Err(e),
-    }
+        let user_id = auth.0;
+        let mut input = PestCreateInput::new(payload.pest.name.clone().unwrap());
+        input.name_scientific = payload.pest.name_scientific.clone();
+        input.family = payload.pest.family.clone();
+        input.order = payload.pest.order.clone();
+        input.description = payload.pest.description.clone();
+        input.occurrence_season = payload.pest.occurrence_season.clone();
+        input.region = payload.pest.region.clone();
+        input.is_reference = payload.pest.is_reference;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PestSqliteGateway::new(pool.clone());
+        let crop_gw = agrr_adapters_sqlite::PestCropSqliteGateway::new(pool.clone());
+        let crop_pest_gw = agrr_adapters_sqlite::CropPestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = PassthroughTranslator;
+        let mut port = CreatePort(out.clone());
+        let mut interactor = PestCreateInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &crop_gw,
+            &crop_pest_gw,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        match take_response(&out) {
+            Ok((status, body)) => {
+                maybe_log_pest_reference_master_change(user_id, &body, "create");
+                Ok((status, body))
+            }
+            Err(e) => Err(e),
+        }
+    })
+    .await
 }
 
 struct UpdatePort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
 impl PestUpdateOutputPort for UpdatePort {
     fn on_success(&mut self, entity: PestEntity) {
-        *self.0.lock().unwrap() =
-            Some(Ok((StatusCode::OK, Json(pest_entity_json(&entity)))));
+        *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(pest_entity_json(&entity)))));
     }
     fn on_failure(&mut self, failure: UpdateFailure) {
         let (status, body) = update_failure(failure);
@@ -283,54 +282,62 @@ async fn update(
     Path(id): Path<i64>,
     Json(payload): Json<PestBody>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let input = PestUpdateInput {
-        pest_id: id,
-        name: payload.pest.name.clone(),
-        name_scientific: payload.pest.name_scientific.clone(),
-        family: payload.pest.family.clone(),
-        order: payload.pest.order.clone(),
-        description: payload.pest.description.clone(),
-        occurrence_season: payload.pest.occurrence_season.clone(),
-        region: payload.pest.region.clone(),
-        is_reference: payload.pest.is_reference,
-        pest_temperature_profile_attributes: None,
-        pest_thermal_requirement_attributes: None,
-        pest_control_methods_attributes: None,
-        crop_ids: None,
-    };
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PestSqliteGateway::new(pool.clone());
-    let crop_gw = agrr_adapters_sqlite::PestCropSqliteGateway::new(pool.clone());
-    let crop_pest_gw = agrr_adapters_sqlite::CropPestSqliteGateway::new(pool);
-    let user_lookup = UserLookupSqliteGateway::new(state.sqlite.clone());
-    let translator = PassthroughTranslator;
-    let logger = NoopLogger;
-    let mut port = UpdatePort(out.clone());
-    let mut interactor = PestUpdateInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &crop_gw,
-        &crop_pest_gw,
-        &logger,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(input)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    match take_response(&out) {
-        Ok((status, body)) => {
-            maybe_log_pest_reference_master_change(user_id, &body, "update");
-            Ok((status, body))
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let input = PestUpdateInput {
+            pest_id: id,
+            name: payload.pest.name.clone(),
+            name_scientific: payload.pest.name_scientific.clone(),
+            family: payload.pest.family.clone(),
+            order: payload.pest.order.clone(),
+            description: payload.pest.description.clone(),
+            occurrence_season: payload.pest.occurrence_season.clone(),
+            region: payload.pest.region.clone(),
+            is_reference: payload.pest.is_reference,
+            pest_temperature_profile_attributes: None,
+            pest_thermal_requirement_attributes: None,
+            pest_control_methods_attributes: None,
+            crop_ids: None,
+        };
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PestSqliteGateway::new(pool.clone());
+        let crop_gw = agrr_adapters_sqlite::PestCropSqliteGateway::new(pool.clone());
+        let crop_pest_gw = agrr_adapters_sqlite::CropPestSqliteGateway::new(pool);
+        let user_lookup = UserLookupSqliteGateway::new(state.sqlite.clone());
+        let translator = PassthroughTranslator;
+        let logger = NoopLogger;
+        let mut port = UpdatePort(out.clone());
+        let mut interactor = PestUpdateInteractor::new(
+            &mut port,
+            user_id,
+            &gateway,
+            &crop_gw,
+            &crop_pest_gw,
+            &logger,
+            &translator,
+            &user_lookup,
+        );
+        interactor.call(input).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        match take_response(&out) {
+            Ok((status, body)) => {
+                maybe_log_pest_reference_master_change(user_id, &body, "update");
+                Ok((status, body))
+            }
+            Err(e) => Err(e),
         }
-        Err(e) => Err(e),
-    }
+    })
+    .await
 }
 
-struct DestroyPort(Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>);
+struct DestroyPort(
+    Arc<Mutex<Option<Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>>>>,
+);
 impl PestDestroyOutputPort for DestroyPort {
     fn on_success(&mut self, output: PestDestroyOutput) {
         *self.0.lock().unwrap() = Some(Ok((StatusCode::OK, Json(output.undo))));
@@ -355,24 +362,25 @@ async fn destroy(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let user_id = auth.0;
-    let out = Arc::new(Mutex::new(None));
-    let pool = state.sqlite.clone();
-    let gateway = PestSqliteGateway::new(pool.clone());
-    let user_lookup = UserLookupSqliteGateway::new(pool);
-    let translator = state.locale_translator(&headers);
-    let mut port = DestroyPort(out.clone());
-    let mut interactor = PestDestroyInteractor::new(
-        &mut port,
-        user_id,
-        &gateway,
-        &translator,
-        &user_lookup,
-    );
-    interactor
-        .call(id)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"errors": ["internal"]}))))?;
-    take_response(&out)
+    crate::blocking::run_blocking_http_result(move || {
+        let user_id = auth.0;
+        let out = Arc::new(Mutex::new(None));
+        let pool = state.sqlite.clone();
+        let gateway = PestSqliteGateway::new(pool.clone());
+        let user_lookup = UserLookupSqliteGateway::new(pool);
+        let translator = state.locale_translator(&headers);
+        let mut port = DestroyPort(out.clone());
+        let mut interactor =
+            PestDestroyInteractor::new(&mut port, user_id, &gateway, &translator, &user_lookup);
+        interactor.call(id).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"errors": ["internal"]})),
+            )
+        })?;
+        take_response(&out)
+    })
+    .await
 }
 
 #[cfg(test)]
