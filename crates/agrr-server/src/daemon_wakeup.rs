@@ -221,6 +221,21 @@ mod tests {
         drop(guard);
     }
 
+    #[tokio::test]
+    async fn wait_for_daemon_socket_propagates_blocking_probe_error() {
+        let config = WakeupConfig {
+            poll_interval: Duration::from_millis(5),
+            max_wait: Duration::from_millis(50),
+        };
+        let err = wait_for_daemon_socket(config, || {
+            std::future::ready(Err(crate::blocking::blocking_http_failure()))
+        })
+            .await
+            .expect_err("probe failure must not be treated as daemon unavailable");
+        assert_eq!(StatusCode::INTERNAL_SERVER_ERROR, err.0);
+        assert_eq!(err.1 .0["errors"][0], "internal server error");
+    }
+
     #[test]
     fn wakeup_config_from_env_defaults() {
         std::env::remove_var("AGRR_DAEMON_WAKEUP_MAX_MS");

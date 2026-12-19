@@ -547,6 +547,73 @@ mod tests {
     }
 
     #[test]
+    fn blocking_after_delay_waits_before_running_body() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let dispatcher = JobChainDispatcher::with_handle(rt.handle().clone(), Some(1));
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_in = Arc::clone(&ran);
+        let start = Instant::now();
+        dispatcher.enqueue_chain(vec![JobStep::blocking_after_delay(
+            "delayed_weather_fetch",
+            Duration::from_millis(150),
+            move || {
+                ran_in.store(true, Ordering::SeqCst);
+                true
+            },
+        )]);
+
+        assert!(
+            !wait_until(Duration::from_millis(80), || ran.load(Ordering::SeqCst)),
+            "blocking body must not run before delay elapses"
+        );
+        assert!(
+            wait_until(Duration::from_secs(2), || ran.load(Ordering::SeqCst)),
+            "blocking body must run after delay"
+        );
+        assert!(
+            start.elapsed() >= Duration::from_millis(120),
+            "elapsed {:?} should reflect configured delay",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn blocking_after_delay_panic_aborts_remaining_steps_safely() {
+        let dispatcher = JobChainDispatcher::new();
+        let second_ran = Arc::new(AtomicBool::new(false));
+        let hold_alive = Arc::new(AtomicBool::new(true));
+        let hold = HoldProbe {
+            alive: Arc::clone(&hold_alive),
+        };
+
+        dispatcher.enqueue_chain_in_span_with_hold(
+            vec![
+                JobStep::blocking_after_delay(
+                    "panicking_delayed_step",
+                    Duration::from_millis(10),
+                    || panic!("intentional delayed panic"),
+                ),
+                flag_step("should_not_run", Arc::clone(&second_ran)),
+            ],
+            tracing::Span::current(),
+            hold,
+        );
+
+        assert!(
+            wait_until(Duration::from_secs(2), || !hold_alive.load(Ordering::SeqCst)),
+            "chain must finish and release hold even after a delayed blocking step panic"
+        );
+        assert!(
+            !second_ran.load(Ordering::SeqCst),
+            "subsequent step must not run after panicking delayed step"
+        );
+    }
+
+    #[test]
     fn blocking_step_panic_aborts_remaining_steps_safely() {
         let dispatcher = JobChainDispatcher::new();
         let second_ran = Arc::new(AtomicBool::new(false));
