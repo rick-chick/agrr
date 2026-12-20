@@ -119,6 +119,19 @@ impl MastersRateLimiter {
     }
 }
 
+/// Returns `Some(retry_after_secs)` when the user is known and over limit.
+/// Anonymous or unauthenticated probes return `None` so handlers can emit 401/403.
+pub(crate) fn retry_after_for_user(
+    limiter: &MastersRateLimiter,
+    user_id: Result<i64, ()>,
+    tier: MastersRateLimitTier,
+) -> Option<u64> {
+    match user_id {
+        Ok(id) => limiter.check(id, tier).err(),
+        Err(()) => None,
+    }
+}
+
 pub fn classify_masters_request(
     method: &Method,
     path: &str,
@@ -175,11 +188,11 @@ pub async fn middleware(State(state): State<AppState>, request: Request, next: N
     let headers = parts.headers.clone();
     let jar = CookieJar::from_headers(&parts.headers);
     let retry_after = match crate::blocking::run_blocking_http(move || {
-        match resolve_masters_user_id(&state, &jar, &headers, None) {
-            Ok(user_id) => state.masters_rate_limit.check(user_id, tier).err(),
-            // Authentication is enforced by handlers; do not rate-limit anonymous probes here.
-            Err(_) => None,
-        }
+        retry_after_for_user(
+            &state.masters_rate_limit,
+            resolve_masters_user_id(&state, &jar, &headers, None).map_err(|_| ()),
+            tier,
+        )
     })
     .await
     {
@@ -303,6 +316,53 @@ mod tests {
         assert_eq!(
             classify_masters_request(&Method::OPTIONS, "/api/v1/masters/crops", None),
             None
+        );
+    }
+
+    #[test]
+    fn retry_after_for_user_skips_anonymous_probes() {
+        let limiter = MastersRateLimiter::new(MastersRateLimitConfig {
+            read_per_min: 1,
+            dry_run_per_min: 10,
+            write_per_min: 10,
+            apply_per_min: 10,
+        });
+        assert!(limiter.check(1, MastersRateLimitTier::Read).is_ok());
+        assert!(
+            retry_after_for_user(&limiter, Err(()), MastersRateLimitTier::Read).is_none(),
+            "anonymous probes must not be rate limited in middleware"
+        );
+        let retry = retry_after_for_user(&limiter, Ok(1), MastersRateLimitTier::Read)
+            .expect("authenticated user over read limit");
+        assert!(retry >= 1);
+    }
+
+    #[test]
+    fn env_limit_rejects_zero_and_invalid_values() {
+        let key = "MASTERS_RATE_LIMIT_TEST_OVERRIDE";
+        std::env::remove_var(key);
+        assert_eq!(9, env_limit(key, 9));
+        std::env::set_var(key, "0");
+        assert_eq!(9, env_limit(key, 9), "zero must fall back to default");
+        std::env::set_var(key, "not-a-number");
+        assert_eq!(9, env_limit(key, 9));
+        std::env::set_var(key, "12");
+        assert_eq!(12, env_limit(key, 9));
+        std::env::remove_var(key);
+    }
+
+    #[test]
+    fn rate_limit_response_sets_retry_after_and_json_body() {
+        let response = rate_limit_response(42);
+        assert_eq!(StatusCode::TOO_MANY_REQUESTS, response.status());
+        assert_eq!(
+            "42",
+            response
+                .headers()
+                .get("retry-after")
+                .expect("retry-after")
+                .to_str()
+                .expect("ascii")
         );
     }
 

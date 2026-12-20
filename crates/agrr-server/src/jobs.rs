@@ -582,6 +582,32 @@ mod tests {
     }
 
     #[test]
+    fn blocking_after_delay_zero_skips_sleep_and_runs_immediately() {
+        let dispatcher = JobChainDispatcher::new();
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_in = Arc::clone(&ran);
+        let start = Instant::now();
+        dispatcher.enqueue_chain(vec![JobStep::blocking_after_delay(
+            "immediate_weather_block",
+            Duration::ZERO,
+            move || {
+                ran_in.store(true, Ordering::SeqCst);
+                true
+            },
+        )]);
+
+        assert!(
+            wait_until(Duration::from_secs(1), || ran.load(Ordering::SeqCst)),
+            "zero delay must still run the blocking body"
+        );
+        assert!(
+            start.elapsed() < Duration::from_millis(80),
+            "zero delay must not sleep, took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
     fn blocking_after_delay_panic_aborts_remaining_steps_safely() {
         let dispatcher = JobChainDispatcher::new();
         let second_ran = Arc::new(AtomicBool::new(false));
