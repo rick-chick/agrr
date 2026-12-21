@@ -122,6 +122,58 @@ fn batch_enqueue_schedules_reference_and_user_farms_with_stagger_index() {
 }
 
 #[test]
+fn batch_enqueue_staggers_delay_index_within_each_farm_list() {
+    let clock = FakeClock {
+        today: Date::from_calendar_date(2026, Month::May, 1).expect("valid"),
+    };
+    let list = FakeListGateway {
+        reference: vec![
+            SchedulerWeatherFarmRow {
+                farm_id: 10,
+                latitude: 35.0,
+                longitude: 139.0,
+                latest_weather_date: None,
+            },
+            SchedulerWeatherFarmRow {
+                farm_id: 11,
+                latitude: 35.1,
+                longitude: 139.1,
+                latest_weather_date: None,
+            },
+        ],
+        user: vec![
+            SchedulerWeatherFarmRow {
+                farm_id: 20,
+                latitude: 36.0,
+                longitude: 140.0,
+                latest_weather_date: None,
+            },
+            SchedulerWeatherFarmRow {
+                farm_id: 21,
+                latitude: 36.1,
+                longitude: 140.1,
+                latest_weather_date: None,
+            },
+        ],
+    };
+    let schedule = RecordingSchedulePort::new();
+    let interactor = SchedulerWeatherBatchEnqueueInteractor::new(&list, &schedule, &clock);
+    interactor.call().expect("ok");
+
+    let calls = schedule.calls.lock().expect("lock");
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0].farm_id, 10);
+    assert_eq!(calls[0].delay_secs, 0);
+    assert_eq!(calls[1].farm_id, 11);
+    assert_eq!(calls[1].delay_secs, 1, "reference farms share one stagger sequence");
+    assert_eq!(calls[2].farm_id, 20);
+    assert_eq!(calls[2].delay_secs, 0, "user farm list resets stagger index");
+    assert_eq!(calls[3].farm_id, 21);
+    assert_eq!(calls[3].delay_secs, 1);
+    assert!(*schedule.flushed.lock().expect("lock"));
+}
+
+#[test]
 fn batch_enqueue_skips_farm_when_gap_fill_policy_returns_none() {
     let clock = FakeClock {
         today: Date::from_calendar_date(2026, Month::May, 1).expect("valid"),
