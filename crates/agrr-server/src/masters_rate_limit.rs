@@ -384,4 +384,31 @@ mod tests {
             "apply tier uses a different bucket"
         );
     }
+
+    #[test]
+    fn limits_are_isolated_per_user_id() {
+        let limiter = MastersRateLimiter::new(MastersRateLimitConfig {
+            read_per_min: 1,
+            dry_run_per_min: 10,
+            write_per_min: 10,
+            apply_per_min: 10,
+        });
+        assert!(limiter.check(1, MastersRateLimitTier::Read).is_ok());
+        assert!(
+            limiter.check(1, MastersRateLimitTier::Read).is_err(),
+            "user 1 read bucket exhausted"
+        );
+        assert!(
+            limiter.check(2, MastersRateLimitTier::Read).is_ok(),
+            "user 2 must not inherit user 1 counters"
+        );
+    }
+
+    #[test]
+    fn classify_treats_delete_as_write() {
+        assert_eq!(
+            classify_masters_request(&Method::DELETE, "/api/v1/masters/crops/9", None),
+            Some(MastersRateLimitTier::Write)
+        );
+    }
 }
