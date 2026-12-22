@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  MOBILE_BREAKPOINT_PX,
   RESEARCH_CROPS,
   buildMobileCtaCopy,
   buildPublicPlanHref,
@@ -265,6 +267,19 @@ describe('listResearchRequirementsHtmlPaths', () => {
         'en/research_reports/tomato/01_environmental_requirements/gdd_requirements.html'
       )
     );
+  });
+});
+
+describe('sticky CTA breakpoint', () => {
+  it('keeps the sticky bar visible until the doc aside appears at 1280px', () => {
+    assert.equal(MOBILE_BREAKPOINT_PX, 1280);
+    const asset = readFileSync(
+      join(RESEARCH_DIR, 'assets', 'agrr-gdd-simulate-cta.js'),
+      'utf8'
+    );
+    assert.match(asset, /var MOBILE_BREAKPOINT_PX = 1280;/);
+    assert.match(asset, /\(MOBILE_BREAKPOINT_PX - 1\)/);
+    assert.doesNotMatch(asset, /MOBILE_BREAKPOINT_PX = 960/);
   });
 });
 
