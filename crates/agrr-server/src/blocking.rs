@@ -154,4 +154,52 @@ mod tests {
             .expect("blocking result");
         assert_eq!(expected, seen);
     }
+
+    #[tokio::test]
+    async fn run_blocking_http_result_unwraps_success() {
+        let value = run_blocking_http_result(|| Ok::<_, BlockingHttpError>("ok".to_string()))
+            .await
+            .expect("inner ok");
+        assert_eq!(value, "ok");
+    }
+
+    #[tokio::test]
+    async fn run_blocking_http_result_propagates_business_error() {
+        let business = (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"errors": ["invalid"]})),
+        );
+        let error = run_blocking_http_result(|| Err::<(), _>(business))
+            .await
+            .expect_err("business failure must not become 500");
+        assert_eq!(StatusCode::UNPROCESSABLE_ENTITY, error.0);
+        assert_eq!(error.1 .0["errors"][0], "invalid");
+    }
+
+    #[tokio::test]
+    async fn run_blocking_http_result_maps_panic_to_internal_error() {
+        let error = run_blocking_http_result(|| -> Result<(), BlockingHttpError> {
+            panic!("intentional nested panic");
+        })
+        .await
+        .expect_err("panic must become internal error");
+        assert_eq!(StatusCode::INTERNAL_SERVER_ERROR, error.0);
+        assert_eq!(error.1 .0["errors"][0], "internal server error");
+    }
+
+    /// Acceptance: HTTP and job runtimes share one blocking-pool cap (server-optimization doc §9.6).
+    #[test]
+    fn http_and_job_runtimes_use_shared_max_blocking_threads() {
+        let jobs_src = include_str!("jobs.rs");
+        assert!(
+            jobs_src.contains(".max_blocking_threads(crate::blocking::MAX_BLOCKING_THREADS)"),
+            "job runtime must cap blocking threads via MAX_BLOCKING_THREADS"
+        );
+        let main_src = include_str!("main.rs");
+        assert!(
+            main_src.contains("agrr_server::blocking::build_multi_thread_runtime"),
+            "HTTP binary must build runtime via build_multi_thread_runtime"
+        );
+        assert_eq!(16, MAX_BLOCKING_THREADS, "documented cap for 2Gi instances");
+    }
 }
