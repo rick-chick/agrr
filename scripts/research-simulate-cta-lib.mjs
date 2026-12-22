@@ -272,6 +272,16 @@ export function verifyResearchCtaAsset(assetContent) {
   if (!assetContent.includes(String(MOBILE_BREAKPOINT_PX))) {
     errors.push('missing mobile breakpoint');
   }
+  if (!assetContent.includes('(MOBILE_BREAKPOINT_PX - 1)')) {
+    errors.push(
+      'sticky mobile CTA must use max-width (MOBILE_BREAKPOINT_PX - 1) to match VitePress doc aside at 1280px'
+    );
+  }
+  if (assetContent.includes('MOBILE_BREAKPOINT_PX = 960')) {
+    errors.push(
+      'must not use 960px sticky breakpoint (leaves 960–1279px viewports without sidebar or sticky CTA)'
+    );
+  }
   if (!assetContent.includes('temperature_requirements')) {
     errors.push('missing temperature_requirements page support');
   }
