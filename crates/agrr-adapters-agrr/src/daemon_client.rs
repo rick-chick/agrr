@@ -203,9 +203,15 @@ mod tests {
     }
 
     #[test]
-    fn request_connect_retries_defaults_to_fifteen() {
+    fn request_connect_retries_from_env() {
         std::env::remove_var("AGRR_DAEMON_REQUEST_RETRIES");
         assert_eq!(request_connect_retries(), 15);
+
+        std::env::set_var("AGRR_DAEMON_REQUEST_RETRIES", "3");
+        assert_eq!(request_connect_retries(), 3);
+        std::env::set_var("AGRR_DAEMON_REQUEST_RETRIES", "bad");
+        assert_eq!(request_connect_retries(), 15);
+        std::env::remove_var("AGRR_DAEMON_REQUEST_RETRIES");
     }
 
     #[test]

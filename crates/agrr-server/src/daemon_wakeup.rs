@@ -237,11 +237,26 @@ mod tests {
     }
 
     #[test]
-    fn wakeup_config_from_env_defaults() {
+    fn wakeup_config_from_env_defaults_overrides_and_invalid_fallback() {
         std::env::remove_var("AGRR_DAEMON_WAKEUP_MAX_MS");
         std::env::remove_var("AGRR_DAEMON_WAKEUP_POLL_MS");
-        let config = WakeupConfig::from_env();
-        assert_eq!(Duration::from_millis(20_000), config.max_wait);
-        assert_eq!(Duration::from_millis(100), config.poll_interval);
+        let defaults = WakeupConfig::from_env();
+        assert_eq!(Duration::from_millis(20_000), defaults.max_wait);
+        assert_eq!(Duration::from_millis(100), defaults.poll_interval);
+
+        std::env::set_var("AGRR_DAEMON_WAKEUP_MAX_MS", "5000");
+        std::env::set_var("AGRR_DAEMON_WAKEUP_POLL_MS", "250");
+        let overrides = WakeupConfig::from_env();
+        assert_eq!(Duration::from_millis(5_000), overrides.max_wait);
+        assert_eq!(Duration::from_millis(250), overrides.poll_interval);
+
+        std::env::set_var("AGRR_DAEMON_WAKEUP_MAX_MS", "nope");
+        std::env::set_var("AGRR_DAEMON_WAKEUP_POLL_MS", "also-bad");
+        let fallback = WakeupConfig::from_env();
+        assert_eq!(Duration::from_millis(20_000), fallback.max_wait);
+        assert_eq!(Duration::from_millis(100), fallback.poll_interval);
+
+        std::env::remove_var("AGRR_DAEMON_WAKEUP_MAX_MS");
+        std::env::remove_var("AGRR_DAEMON_WAKEUP_POLL_MS");
     }
 }

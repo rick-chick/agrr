@@ -256,6 +256,20 @@ mod tests {
     }
 
     #[test]
+    fn enabled_with_zero_max_entries_never_stores_or_returns() {
+        let cache = WeatherYearCache::new(WeatherYearCacheConfig {
+            enabled: true,
+            max_entries: 0,
+            ..WeatherYearCacheConfig::enabled_default()
+        });
+        let t0 = Instant::now();
+        cache.put(1, 2024, sample_map("2024-01-01"), false, t0, 2026);
+        assert_eq!(cache.len(), 0);
+        assert!(cache.get(1, 2024, t0).is_none());
+        assert!(!cache.is_enabled());
+    }
+
+    #[test]
     fn for_gcs_config_disables_cache_for_local_root_and_enables_for_remote_http() {
         let local = WeatherYearCacheConfig::for_gcs_config(&WeatherDataGcsConfig {
             bucket: "b".into(),
