@@ -11,7 +11,8 @@ export const RESEARCH_CTA_SCRIPT_PATH = '/research/assets/agrr-gdd-simulate-cta.
 
 export const SIDEBAR_CTA_CLASS = 'agrr-research-sidebar-cta';
 export const MOBILE_CTA_CLASS = 'agrr-research-mobile-cta';
-export const MOBILE_BREAKPOINT_PX = 960;
+/** Sticky bar covers widths where VitePress hides `.VPDoc .aside` (`min-width: 1280px`). */
+export const MOBILE_BREAKPOINT_PX = 1280;
 /** VitePress static build mounts doc outline in `.VPDocAside` (not `.VPSidebar`). */
 export const DESKTOP_CTA_MOUNT_SELECTOR = '.VPDocAside';
 

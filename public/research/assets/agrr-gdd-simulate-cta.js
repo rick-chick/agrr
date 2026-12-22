@@ -6,7 +6,7 @@
   var SIDEBAR_CTA_CLASS = 'agrr-research-sidebar-cta';
   var MOBILE_CTA_CLASS = 'agrr-research-mobile-cta';
   var INLINE_CTA_CLASS = 'agrr-gdd-simulate-cta';
-  var MOBILE_BREAKPOINT_PX = 960;
+  var MOBILE_BREAKPOINT_PX = 1280;
 
   var ENTRY_SCHEDULE_CROP_IDS = {
     tomato: 1,
