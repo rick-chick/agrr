@@ -320,4 +320,18 @@ mod tests {
             std::env::set_var("AGRR_TEST_SCRIPT", value);
         }
     }
+
+    #[test]
+    fn weather_fetch_block_delay_secs_staggers_by_block_index_outside_test_script() {
+        let previous = std::env::var("AGRR_TEST_SCRIPT").ok();
+        std::env::remove_var("AGRR_TEST_SCRIPT");
+        assert_eq!(0, weather_fetch_block_delay_secs(0));
+        assert_eq!(2, weather_fetch_block_delay_secs(2));
+        assert_eq!(7, weather_fetch_block_delay_secs(7));
+        if let Some(value) = previous {
+            std::env::set_var("AGRR_TEST_SCRIPT", value);
+        } else {
+            std::env::remove_var("AGRR_TEST_SCRIPT");
+        }
+    }
 }
