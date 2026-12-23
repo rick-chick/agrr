@@ -338,6 +338,31 @@ mod tests {
     }
 
     #[test]
+    fn from_env_lowers_apply_tier_under_agrr_test_script() {
+        let prev_script = std::env::var("AGRR_TEST_SCRIPT").ok();
+        let prev_apply = std::env::var("MASTERS_RATE_LIMIT_APPLY_PER_MIN").ok();
+        std::env::remove_var("MASTERS_RATE_LIMIT_APPLY_PER_MIN");
+        std::env::remove_var("AGRR_TEST_SCRIPT");
+        assert_eq!(5, MastersRateLimitConfig::from_env().apply_per_min);
+
+        std::env::set_var("AGRR_TEST_SCRIPT", "1");
+        assert_eq!(2, MastersRateLimitConfig::from_env().apply_per_min);
+
+        std::env::set_var("MASTERS_RATE_LIMIT_APPLY_PER_MIN", "9");
+        assert_eq!(9, MastersRateLimitConfig::from_env().apply_per_min);
+
+        std::env::remove_var("MASTERS_RATE_LIMIT_APPLY_PER_MIN");
+        if let Some(value) = prev_script {
+            std::env::set_var("AGRR_TEST_SCRIPT", value);
+        } else {
+            std::env::remove_var("AGRR_TEST_SCRIPT");
+        }
+        if let Some(value) = prev_apply {
+            std::env::set_var("MASTERS_RATE_LIMIT_APPLY_PER_MIN", value);
+        }
+    }
+
+    #[test]
     fn env_limit_rejects_zero_and_invalid_values() {
         let key = "MASTERS_RATE_LIMIT_TEST_OVERRIDE";
         std::env::remove_var(key);

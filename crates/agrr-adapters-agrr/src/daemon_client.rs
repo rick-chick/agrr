@@ -287,6 +287,40 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn execute_daemon_args_retries_not_running_until_socket_accepts() {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("late_daemon.sock");
+        let path_bg = path.clone();
+
+        let server = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(280));
+            spawn_counting_unix_server(
+                path_bg,
+                r#"{"exit_code":0,"stdout":"ok","stderr":""}"#,
+            )
+        });
+
+        let client = AgrrDaemonClient::new(&path).with_request_retries(8);
+        let value = client
+            .execute_daemon_args(&["ping".to_string()])
+            .expect("daemon must become ready within retry budget");
+        assert_eq!(value["exit_code"], 0);
+
+        let (accept_count, stop, handle) = server.join().expect("join delayed server");
+        stop.store(true, Ordering::Release);
+        handle.join().expect("join server thread");
+        assert_eq!(
+            1,
+            accept_count.load(Ordering::Acquire),
+            "successful request must use a single socket accept"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn execute_daemon_args_connects_exactly_once_per_request() {
         use std::sync::atomic::Ordering;
 

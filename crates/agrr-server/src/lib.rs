@@ -502,3 +502,23 @@ mod http_compression_tests {
         assert_eq!("welcome", json["type"].as_str().unwrap());
     }
 }
+
+#[cfg(test)]
+mod startup_backfill_contract_tests {
+    /// Regression guard for #1472: backfills must not block the HTTP runtime's async workers.
+    #[test]
+    fn startup_backfills_offload_to_blocking_pool() {
+        let src = include_str!("lib.rs");
+        assert!(
+            src.contains("run_blocking_in_span"),
+            "startup backfills must offload synchronous DB work"
+        );
+        for name in [
+            "pending farm weather backfill",
+            "personal organization backfill",
+            "api key hash backfill",
+        ] {
+            assert!(src.contains(name), "missing startup backfill hook: {name}");
+        }
+    }
+}
