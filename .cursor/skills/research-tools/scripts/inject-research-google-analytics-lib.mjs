@@ -44,6 +44,20 @@ export function verifyResearchGaSnippetInContent(content) {
   if (!/createElement\s*\(\s*['"]script['"]\s*\)/.test(block)) {
     errors.push('GA block must dynamically create script element for gtag.js');
   }
+  if (!block.includes('send_page_view: false')) {
+    errors.push('gtag config must set send_page_view: false (manual page_view events only)');
+  }
+  if (!block.includes('lastSentPagePath')) {
+    errors.push('GA block must track lastSentPagePath for same-path page_view dedupe');
+  }
+  if (!block.includes('agrrResearchTrackPageView')) {
+    errors.push('GA block must define agrrResearchTrackPageView for path-only tracking');
+  }
+  if (!/pagePath\s*===\s*lastSentPagePath/.test(block)) {
+    errors.push(
+      'agrrResearchTrackPageView must skip consecutive duplicate pathname+search (pagePath === lastSentPagePath)',
+    );
+  }
   return errors;
 }
 

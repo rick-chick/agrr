@@ -164,6 +164,22 @@ describe('verifyResearchGaSnippetInContent', () => {
       ),
     );
   });
+
+  it('requires manual page_view with same-path dedupe (#1464)', () => {
+    const missingDedupe = `<!-- agrr-research-ga:start -->
+<script>
+(function () {
+  if (location.hostname !== 'agrr.net') return;
+  gtag('config', 'G-X', { anonymize_ip: true });
+  gtag('event', 'page_view', { page_path: location.pathname });
+})();
+</script>
+<!-- agrr-research-ga:end -->`;
+    const errors = verifyResearchGaSnippetInContent(missingDedupe);
+    assert.ok(errors.some((e) => e.includes('send_page_view: false')));
+    assert.ok(errors.some((e) => e.includes('lastSentPagePath')));
+    assert.ok(errors.some((e) => e.includes('agrrResearchTrackPageView')));
+  });
 });
 
 describe('inject-research-google-analytics.rb SNIPPET contract', () => {
@@ -197,6 +213,14 @@ describe('inject-research-google-analytics.rb SNIPPET contract', () => {
     const src = readRubySource();
     assert.match(src, /agrr-research-ga:start/);
     assert.match(src, /agrr-research-ga:end/);
+  });
+
+  it('dedupes page_view on pathname+search via lastSentPagePath (#1464)', () => {
+    const src = readRubySource();
+    assert.match(src, /send_page_view:\s*false/);
+    assert.match(src, /lastSentPagePath/);
+    assert.match(src, /agrrResearchTrackPageView/);
+    assert.match(src, /pagePath\s*===\s*lastSentPagePath/);
   });
 });
 

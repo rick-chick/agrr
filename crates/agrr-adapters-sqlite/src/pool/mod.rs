@@ -1302,4 +1302,31 @@ mod tests {
         })
         .unwrap();
     }
+
+    /// `:memory:` routes `with_read` through the shared write connection (#1467).
+    #[test]
+    fn memory_with_read_inside_write_transaction_sees_uncommitted_rows() {
+        let pool = SqlitePool::new(":memory:");
+        pool.with_write(|conn| {
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?;
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|_| {
+            let txn: rusqlite::Result<()> = pool.with_write_transaction(|conn| {
+                conn.execute("INSERT INTO t (name) VALUES ('txn')", [])?;
+                let c: i64 = pool
+                    .with_read(|inner| inner.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))?;
+                assert_eq!(c, 1);
+                Err(rusqlite::Error::ExecuteReturnedResults)
+            });
+            assert!(txn.is_err());
+            let c: i64 = pool
+                .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))?;
+            assert_eq!(c, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
 }
