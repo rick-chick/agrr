@@ -349,6 +349,27 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn execute_daemon_args_returns_not_running_when_connect_retries_exhausted() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("never_bound.sock");
+        let client = AgrrDaemonClient::new(&path).with_request_retries(3);
+        let started = std::time::Instant::now();
+        let err = client
+            .execute_daemon_args(&["ping".to_string()])
+            .expect_err("missing socket must fail after retries");
+        assert!(
+            matches!(err, AgrrDaemonError::NotRunning(_)),
+            "expected NotRunning after retries, got: {err:?}"
+        );
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(200),
+            "should sleep between connect retries, got {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn execute_daemon_args_maps_stale_socket_to_not_running() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("stale.sock");
