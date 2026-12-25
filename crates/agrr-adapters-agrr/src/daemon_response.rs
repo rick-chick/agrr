@@ -98,8 +98,22 @@ fn extract_json_value(stdout: &str) -> Result<Value, String> {
         (None, Some(b)) => Some(b),
         (None, None) => None,
     };
-    if let Some(pos) = last_pos {
-        let slice = &trimmed[..=pos];
+    if let Some(end) = last_pos {
+        let object_start = trimmed.find('{');
+        let array_start = trimmed.find('[');
+        let start = match (object_start, array_start) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if let Some(start) = start.filter(|&s| s <= end) {
+            let slice = &trimmed[start..=end];
+            if let Ok(value) = serde_json::from_str::<Value>(slice) {
+                return Ok(value);
+            }
+        }
+        let slice = &trimmed[..=end];
         if let Ok(value) = serde_json::from_str::<Value>(slice) {
             return Ok(value);
         }
@@ -135,5 +149,77 @@ mod tests {
         .unwrap();
         let value = read_daemon_output_json_file(file.path()).unwrap();
         assert!(value.get("predictions").is_some());
+    }
+
+    #[test]
+    fn parse_daemon_json_payload_passes_through_raw_json_without_wrapper_fields() {
+        let raw = json!({ "data": [{ "time": "2026-01-01" }] });
+        let payload = parse_daemon_json_payload(&raw).expect("raw json");
+        assert_eq!(payload, raw);
+    }
+
+    #[test]
+    fn parse_daemon_json_payload_parses_stdout_json_on_exit_zero() {
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": r#"{"data":[{"time":"2026-06-01"}]}"#,
+            "stderr": ""
+        });
+        let payload = parse_daemon_json_payload(&wrapper).expect("stdout json");
+        assert_eq!(payload["data"][0]["time"], "2026-06-01");
+    }
+
+    #[test]
+    fn parse_daemon_json_payload_extracts_json_after_leading_daemon_logs() {
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": "Training until validation scores don't improve for 50 rounds\n{\"predictions\":[{\"date\":\"2026-01-01\"}]}",
+            "stderr": ""
+        });
+        let payload = parse_daemon_json_payload(&wrapper).expect("trailing object json");
+        assert!(payload.get("predictions").is_some());
+    }
+
+    #[test]
+    fn parse_daemon_json_payload_rejects_nonzero_exit_with_stderr_message() {
+        let wrapper = json!({
+            "exit_code": 2,
+            "stdout": "",
+            "stderr": "invalid location"
+        });
+        let err = parse_daemon_json_payload(&wrapper).expect_err("nonzero exit");
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(ref message) if message.contains("exit_code=2")
+                && message.contains("invalid location")),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn parse_daemon_json_payload_reports_traceback_when_stdout_empty() {
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "Traceback (most recent call last):\nValueError: boom"
+        });
+        let err = parse_daemon_json_payload(&wrapper).expect_err("traceback in stderr");
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(ref message) if message.contains("Traceback")),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn parse_daemon_json_payload_rejects_empty_stdout_without_actionable_stderr() {
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": "   ",
+            "stderr": ""
+        });
+        let err = parse_daemon_json_payload(&wrapper).expect_err("empty stdout");
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(ref message) if message.contains("empty stdout")),
+            "unexpected error: {err:?}"
+        );
     }
 }
