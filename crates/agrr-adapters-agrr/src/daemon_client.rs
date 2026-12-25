@@ -370,6 +370,35 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn execute_daemon_args_does_not_retry_command_failed_errors() {
+        use std::sync::atomic::Ordering;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty_response.sock");
+        let (accept_count, stop, handle) =
+            spawn_counting_unix_server(path.clone(), "");
+
+        let client = AgrrDaemonClient::new(&path).with_request_retries(5);
+        let err = client
+            .execute_daemon_args(&["ping".to_string()])
+            .expect_err("empty daemon body must fail fast");
+
+        stop.store(true, Ordering::Release);
+        handle.join().expect("join server");
+
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(_)),
+            "expected CommandFailed, got: {err:?}"
+        );
+        assert_eq!(
+            1,
+            accept_count.load(Ordering::Acquire),
+            "CommandFailed must not trigger connect retries"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn execute_daemon_args_maps_stale_socket_to_not_running() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("stale.sock");
