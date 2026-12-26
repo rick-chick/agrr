@@ -222,4 +222,33 @@ mod tests {
             "unexpected error: {err:?}"
         );
     }
+
+    #[test]
+    fn parse_daemon_json_payload_extracts_json_array_after_leading_logs() {
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": "info: wrote chunk\n[{\"time\":\"2026-01-01\"}]",
+            "stderr": ""
+        });
+        let payload = parse_daemon_json_payload(&wrapper).expect("array json");
+        assert!(payload.is_array());
+        assert_eq!(payload[0]["time"], "2026-01-01");
+    }
+
+    #[test]
+    fn ensure_daemon_command_success_accepts_raw_json_without_wrapper_fields() {
+        let raw = json!({ "predictions": [] });
+        assert!(ensure_daemon_command_success(&raw).is_ok());
+    }
+
+    #[test]
+    fn read_daemon_output_json_file_rejects_empty_file() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        write!(file, "  \n").unwrap();
+        let err = read_daemon_output_json_file(file.path()).expect_err("empty file");
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(ref message) if message.contains("empty")),
+            "unexpected error: {err:?}"
+        );
+    }
 }
