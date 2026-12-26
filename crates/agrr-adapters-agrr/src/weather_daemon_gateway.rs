@@ -203,4 +203,78 @@ mod tests {
             None => std::env::remove_var("WEATHER_DATA_SOURCE"),
         }
     }
+
+    #[test]
+    fn resolve_weather_fetch_output_prefers_stdout_rows_over_output_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("weather_output_both.json");
+        let file_payload = json!({
+            "data": [{"time": "2026-01-01T00:00:00"}]
+        });
+        std::fs::write(&path, serde_json::to_string(&file_payload).expect("json")).expect("write");
+
+        let stdout_payload = json!({
+            "data": [{"time": "2026-06-10T00:00:00", "temperature_2m_max": 22.0}]
+        });
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": serde_json::to_string(&stdout_payload).expect("json"),
+            "stderr": ""
+        });
+
+        let result = resolve_weather_fetch_output(&wrapper, &path).expect("resolve");
+
+        assert_eq!(
+            result
+                .as_ref()
+                .and_then(|v| v["data"][0]["time"].as_str()),
+            Some("2026-06-10T00:00:00"),
+            "stdout JSON must win when it contains rows"
+        );
+        assert!(!path.exists(), "output file should be removed when stdout carries rows");
+    }
+
+    #[test]
+    fn resolve_weather_fetch_output_falls_back_to_file_when_stdout_has_empty_data_array() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("weather_output_fallback.json");
+        let file_payload = json!({
+            "data": [{"time": "2026-03-15T00:00:00"}]
+        });
+        std::fs::write(&path, serde_json::to_string(&file_payload).expect("json")).expect("write");
+
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": r#"{"data":[]}"#,
+            "stderr": ""
+        });
+
+        let result = resolve_weather_fetch_output(&wrapper, &path).expect("resolve");
+
+        let time = result
+            .as_ref()
+            .and_then(|v| v["data"][0]["time"].as_str())
+            .map(str::to_owned);
+        assert_eq!(time.as_deref(), Some("2026-03-15T00:00:00"));
+    }
+
+    #[test]
+    fn resolve_weather_fetch_output_returns_none_when_output_file_has_empty_data_array() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("weather_output_no_rows.json");
+        std::fs::write(&path, r#"{"data":[]}"#).expect("write");
+
+        let wrapper = json!({ "exit_code": 0, "stdout": "", "stderr": "" });
+        let result = resolve_weather_fetch_output(&wrapper, &path).expect("resolve");
+
+        assert_eq!(result, None);
+        assert!(!path.exists(), "file without ingestible rows should be removed");
+    }
+
+    #[test]
+    fn location_in_japan_rejects_null_island_and_out_of_bounds() {
+        assert!(!location_in_japan(0.0, 0.0));
+        assert!(!location_in_japan(50.0, 139.0));
+        assert!(location_in_japan(35.0, 139.0));
+    }
 }
