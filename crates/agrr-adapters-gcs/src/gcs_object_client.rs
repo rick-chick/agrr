@@ -530,6 +530,50 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
+    #[test]
+    fn token_cache_invalidate_if_matches_clears_only_matching_token() {
+        let cache = GcpTokenCache::new();
+        let t0 = Instant::now();
+        let calls = AtomicUsize::new(0);
+
+        let old = cache
+            .get_or_refresh(t0, || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(("tok-old".into(), Duration::from_secs(3600)))
+            })
+            .expect("prime");
+        assert_eq!(old, "tok-old");
+
+        let newer = cache
+            .get_or_refresh(t0 + Duration::from_secs(3540), || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(("tok-new".into(), Duration::from_secs(3600)))
+            })
+            .expect("refresh");
+        assert_eq!(newer, "tok-new");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        cache.invalidate_if_matches("tok-stale");
+        let still_new = cache
+            .get_or_refresh(t0 + Duration::from_secs(3601), || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(("tok-fresh".into(), Duration::from_secs(3600)))
+            })
+            .expect("stale miss must not clear newer cached token");
+        assert_eq!(still_new, "tok-new");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        cache.invalidate_if_matches("tok-new");
+        let refreshed = cache
+            .get_or_refresh(t0 + Duration::from_secs(3602), || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(("tok-fresh".into(), Duration::from_secs(3600)))
+            })
+            .expect("matching invalidate must force refresh");
+        assert_eq!(refreshed, "tok-fresh");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
     struct MockHttpResponse {
         status_line: &'static str,
         body: String,
@@ -751,6 +795,69 @@ mod tests {
             WeatherDataGcsError::HttpStatus { status: 401, .. }
         ));
         assert_eq!(token_requests.load(Ordering::SeqCst), 2);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn remote_client_list_object_names_follows_next_page_token() {
+        let list_requests = Arc::new(AtomicUsize::new(0));
+        let list_requests_srv = Arc::clone(&list_requests);
+        let (base_url, handle) = spawn_mock_http_server(3, move |path, auth| {
+            if path.starts_with("/token") {
+                MockHttpResponse {
+                    status_line: "200 OK",
+                    body: r#"{"access_token":"list-tok","expires_in":3600}"#.into(),
+                }
+            } else if path.contains("/storage/v1/b/") {
+                let page = list_requests_srv.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(auth, Some("Bearer list-tok"));
+                if page == 0 {
+                    assert!(
+                        !path.contains("pageToken"),
+                        "first list request must not send pageToken"
+                    );
+                    MockHttpResponse {
+                        status_line: "200 OK",
+                        body: r#"{"items":[{"name":"weather_data/7/2023.json"}],"nextPageToken":"page2"}"#
+                            .into(),
+                    }
+                } else {
+                    assert!(
+                        path.contains("pageToken=page2"),
+                        "second list request must pass encoded pageToken, got {path}"
+                    );
+                    MockHttpResponse {
+                        status_line: "200 OK",
+                        body: r#"{"items":[{"name":"weather_data/7/2024.json"}]}"#.into(),
+                    }
+                }
+            } else {
+                panic!("unexpected path: {path}");
+            }
+        });
+
+        let client = GcsObjectClient::with_test_endpoints(
+            WeatherDataGcsConfig {
+                bucket: "test-bucket".into(),
+                use_http: true,
+                local_root: None,
+            },
+            Arc::new(GcpTokenCache::new()),
+            base_url.clone(),
+            format!("{base_url}/token"),
+        );
+
+        let names = client
+            .list_object_names("weather_data/7/")
+            .expect("paginated list");
+        assert_eq!(
+            names,
+            vec![
+                "weather_data/7/2023.json".to_string(),
+                "weather_data/7/2024.json".to_string(),
+            ]
+        );
+        assert_eq!(list_requests.load(Ordering::SeqCst), 2);
         handle.join().unwrap();
     }
 }

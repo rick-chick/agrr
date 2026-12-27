@@ -1269,6 +1269,48 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    #[test]
+    fn top_level_write_transaction_rolls_back_when_commit_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fk_top.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (
+                   id INTEGER PRIMARY KEY,
+                   parent_id INTEGER REFERENCES parent(id)
+                     DEFERRABLE INITIALLY DEFERRED
+                 );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let err = pool.with_write_transaction(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+            conn.execute("INSERT INTO child (parent_id) VALUES (999)", [])?;
+            Ok(())
+        });
+        assert!(
+            err.is_err(),
+            "deferred FK violation must fail COMMIT in finish_success"
+        );
+
+        pool.with_write_transaction(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+            conn.execute("INSERT INTO parent (id) VALUES (1)", [])?;
+            conn.execute("INSERT INTO child (parent_id) VALUES (1)", [])?;
+            Ok(())
+        })
+        .expect("write pool must stay usable after failed COMMIT");
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
     fn assert_memory_pragmas(conn: &Connection, busy_timeout_ms: u64) {
         assert_eq!(pragma_int(conn, "synchronous"), 1);
         assert_eq!(pragma_int(conn, "temp_store"), 2);
