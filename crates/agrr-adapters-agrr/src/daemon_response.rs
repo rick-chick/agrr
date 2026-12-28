@@ -210,6 +210,21 @@ mod tests {
     }
 
     #[test]
+    fn parse_daemon_json_payload_surfaces_stderr_error_when_stdout_empty() {
+        let wrapper = json!({
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "Runtime error: invalid lat/lon"
+        });
+        let err = parse_daemon_json_payload(&wrapper).expect_err("stderr error");
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(ref message)
+                if message.contains("invalid lat/lon")),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
     fn parse_daemon_json_payload_rejects_empty_stdout_without_actionable_stderr() {
         let wrapper = json!({
             "exit_code": 0,

@@ -272,6 +272,22 @@ mod tests {
     }
 
     #[test]
+    fn resolve_weather_fetch_output_errors_when_output_file_is_not_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("weather_output_corrupt.json");
+        std::fs::write(&path, "not-json").expect("write");
+
+        let wrapper = json!({ "exit_code": 0, "stdout": "", "stderr": "" });
+        let err = resolve_weather_fetch_output(&wrapper, &path).expect_err("corrupt file");
+
+        assert!(
+            matches!(err, AgrrDaemonError::CommandFailed(ref message) if message.contains("did not produce JSON")),
+            "unexpected error: {err:?}"
+        );
+        assert!(!path.exists(), "corrupt output file should be removed");
+    }
+
+    #[test]
     fn location_in_japan_rejects_null_island_and_out_of_bounds() {
         assert!(!location_in_japan(0.0, 0.0));
         assert!(!location_in_japan(50.0, 139.0));
