@@ -1359,6 +1359,64 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    /// Outer `with_write` + inner `with_write_transaction_scoped` routes through
+    /// `scope::with_nested_write_transaction_scoped` (#1467).
+    #[test]
+    fn nested_write_transaction_scoped_rolls_back_when_commit_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fk_scoped_nested.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (
+                   id INTEGER PRIMARY KEY,
+                   parent_id INTEGER REFERENCES parent(id)
+                     DEFERRABLE INITIALLY DEFERRED
+                 );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+
+            let err = pool.with_write_transaction_scoped(|| {
+                pool.with_write_box(|inner| {
+                    inner.execute("INSERT INTO child (parent_id) VALUES (999)", [])?;
+                    Ok(())
+                })
+            });
+            assert!(
+                err.is_err(),
+                "deferred FK violation must fail COMMIT in nested scoped finish_success"
+            );
+
+            assert!(
+                conn.is_autocommit(),
+                "failed nested scoped COMMIT must leave outer write connection usable"
+            );
+
+            pool.with_write_transaction_scoped(|| {
+                pool.with_write_box(|inner| {
+                    inner.execute("INSERT INTO parent (id) VALUES (1)", [])?;
+                    inner.execute("INSERT INTO child (parent_id) VALUES (1)", [])?;
+                    Ok(())
+                })
+            })
+            .expect("nested scoped COMMIT must succeed after prior failure");
+
+            Ok(())
+        })
+        .expect("outer with_write must stay usable after failed nested scoped COMMIT");
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
     fn assert_memory_pragmas(conn: &Connection, busy_timeout_ms: u64) {
         assert_eq!(pragma_int(conn, "synchronous"), 1);
         assert_eq!(pragma_int(conn, "temp_store"), 2);
