@@ -1359,6 +1359,57 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    /// When an outer `with_write_transaction` is active, `with_write_transaction_scoped` runs
+    /// inline (`scope::is_active_for`). Deferred FK violations must still fail the outer COMMIT
+    /// in `finish_success` and leave the pool usable (#1467 gateway `within_transaction`).
+    #[test]
+    fn active_transaction_scoped_gateway_rolls_back_on_deferred_fk_commit_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fk_scoped_active.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (
+                   id INTEGER PRIMARY KEY,
+                   parent_id INTEGER REFERENCES parent(id)
+                     DEFERRABLE INITIALLY DEFERRED
+                 );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let err = pool.with_write_transaction(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+            pool.with_write_transaction_scoped(|| {
+                pool.with_write_box(|inner| {
+                    inner.execute("INSERT INTO child (parent_id) VALUES (999)", [])?;
+                    Ok(())
+                })
+            })
+            .expect("scoped gateway insert should succeed; FK fails at outer COMMIT");
+            Ok(())
+        });
+        assert!(
+            err.is_err(),
+            "deferred FK violation must fail outer COMMIT after inline scoped gateway work"
+        );
+
+        pool.with_write_transaction(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+            conn.execute("INSERT INTO parent (id) VALUES (1)", [])?;
+            conn.execute("INSERT INTO child (parent_id) VALUES (1)", [])?;
+            Ok(())
+        })
+        .expect("write pool must stay usable after failed outer COMMIT");
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
     /// Outer `with_write` + inner `with_write_transaction_scoped` routes through
     /// `scope::with_nested_write_transaction_scoped` (#1467).
     #[test]
