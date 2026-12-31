@@ -1468,6 +1468,85 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    /// When `scope::is_active_for`, scoped gateway work runs inline. A returned error must
+    /// abort the outer SQL transaction, not leave partial rows committed (#1467).
+    #[test]
+    fn active_transaction_inline_scoped_gateway_error_rolls_back_outer_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scoped_active_err.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?;
+            conn.execute("INSERT INTO t (name) VALUES ('seed')", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        let err = pool.with_write_transaction(|_conn| {
+            pool.with_write_transaction_scoped(|| {
+                pool.with_write_box(|inner| {
+                    inner.execute("INSERT INTO t (name) VALUES ('partial')", [])?;
+                    Ok(())
+                })?;
+                Err::<(), Box<dyn std::error::Error + Send + Sync>>(Box::new(
+                    std::io::Error::new(std::io::ErrorKind::Other, "gateway failed"),
+                ))
+            })
+            .map_err(|_| rusqlite::Error::ExecuteReturnedResults)?;
+            Ok(())
+        });
+        assert!(
+            err.is_err(),
+            "inline scoped gateway failure must fail outer with_write_transaction"
+        );
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(
+            count, 1,
+            "outer transaction must roll back rows written before scoped gateway error"
+        );
+    }
+
+    /// Outer `with_write` + nested scoped gateway uses `with_nested_write_transaction_scoped`.
+    /// Business errors must roll back the nested BEGIN, not leave partial rows visible (#1467).
+    #[test]
+    fn nested_write_callback_scoped_gateway_error_rolls_back_nested_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scoped_nested_err.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?;
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|conn| {
+            let err = pool.with_write_transaction_scoped(|| {
+                pool.with_write_box(|inner| {
+                    inner.execute("INSERT INTO t (name) VALUES ('partial')", [])?;
+                    Ok(())
+                })?;
+                Err::<(), Box<dyn std::error::Error + Send + Sync>>(Box::new(
+                    std::io::Error::new(std::io::ErrorKind::Other, "gateway failed"),
+                ))
+            });
+            assert!(err.is_err(), "nested scoped gateway failure must surface as Err");
+            assert!(
+                conn.is_autocommit(),
+                "failed nested scoped work must leave outer write connection autocommit"
+            );
+            Ok(())
+        })
+        .unwrap();
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(count, 0, "nested scoped gateway error must not persist partial inserts");
+    }
+
     fn assert_memory_pragmas(conn: &Connection, busy_timeout_ms: u64) {
         assert_eq!(pragma_int(conn, "synchronous"), 1);
         assert_eq!(pragma_int(conn, "temp_store"), 2);
