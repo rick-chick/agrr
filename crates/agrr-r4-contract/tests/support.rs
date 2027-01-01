@@ -818,7 +818,11 @@ fn contract_entry_schedule_location_weather_dates(
     conn: &rusqlite::Connection,
 ) -> (String, String, String, String) {
     let prediction_start: String = conn
-        .query_row("SELECT '2026-01-01'", [], |row| row.get(0))
+        .query_row(
+            "SELECT printf('%d-01-01', CAST(strftime('%Y', 'now') AS INTEGER))",
+            [],
+            |row| row.get(0),
+        )
         .expect("prediction start");
     let metadata_target: String = conn
         .query_row("SELECT date('now', '+2 years', '-1 day')", [], |row| row.get(0))
@@ -862,7 +866,7 @@ fn contract_entry_schedule_location_weather_json(
         month_dates.len() >= 6,
         "entry schedule contract weather fixture must cover at least six months"
     );
-    let data: Vec<serde_json::Value> = month_dates
+    let mut data: Vec<serde_json::Value> = month_dates
         .iter()
         .map(|date| {
             serde_json::json!({
@@ -871,6 +875,16 @@ fn contract_entry_schedule_location_weather_json(
             })
         })
         .collect();
+    let last_time = data
+        .last()
+        .and_then(|row| row.get("time"))
+        .and_then(|value| value.as_str());
+    if last_time != Some(prediction_end.as_str()) {
+        data.push(serde_json::json!({
+            "time": prediction_end,
+            "temperature_2m_mean": 15.0,
+        }));
+    }
     let payload = serde_json::json!({
         "data": data,
         "prediction_start_date": prediction_start,

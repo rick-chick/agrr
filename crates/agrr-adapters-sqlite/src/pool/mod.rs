@@ -1509,6 +1509,41 @@ mod tests {
         );
     }
 
+    /// When `scope::is_active_for`, nested `with_write_transaction` runs via `with_borrow`
+    /// (no nested BEGIN). A returned error must abort the outer SQL transaction (#1467).
+    #[test]
+    fn active_transaction_inline_write_transaction_error_rolls_back_outer_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inline_txn_err.sqlite3");
+        let pool = SqlitePool::new(path.to_str().unwrap());
+        pool.with_write(|conn| {
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?;
+            conn.execute("INSERT INTO t (name) VALUES ('seed')", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        let err = pool.with_write_transaction(|conn| -> rusqlite::Result<()> {
+            conn.execute("INSERT INTO t (name) VALUES ('before')", [])?;
+            pool.with_write_transaction(|inner| {
+                inner.execute("INSERT INTO t (name) VALUES ('partial')", [])?;
+                Err(rusqlite::Error::ExecuteReturnedResults)
+            })
+        });
+        assert!(
+            err.is_err(),
+            "inline nested with_write_transaction failure must fail outer with_write_transaction"
+        );
+
+        let count: i64 = pool
+            .with_read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(
+            count, 1,
+            "outer transaction must roll back all rows when inline nested txn returns Err"
+        );
+    }
+
     /// Outer `with_write` + nested scoped gateway uses `with_nested_write_transaction_scoped`.
     /// Business errors must roll back the nested BEGIN, not leave partial rows visible (#1467).
     #[test]
